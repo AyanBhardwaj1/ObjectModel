@@ -137,6 +137,8 @@ def cmd_plan(args) -> int:
     if args.waypoints < 2:
         print("--waypoints must be at least 2", file=sys.stderr)
         return 2
+    if args.ros2:
+        return _plan_ros2(args)
     out = plan_tasks(args.object, seed=args.seed, noise_mm=args.noise, robot=args.robot, waypoints=args.waypoints)
     if not out["tasks"]:
         print("no openable first-level joints found", file=sys.stderr)
@@ -153,6 +155,36 @@ def cmd_plan(args) -> int:
         print(f"wrote {args.out}")
     else:
         print(text)
+    return 0
+
+
+def _plan_ros2(args) -> int:
+    import json
+
+    from .ros2 import ros2_tasks
+
+    if args.rate <= 0:
+        print("--rate must be positive", file=sys.stderr)
+        return 2
+    out = ros2_tasks(args.object, seed=args.seed, noise_mm=args.noise, robot=args.robot,
+                     waypoints=args.waypoints, rate_hz=args.rate)
+    if not out["tasks"]:
+        print("no openable first-level joints found", file=sys.stderr)
+        return 1
+    text = json.dumps(out, indent=1)
+    if not args.out:
+        print(text)
+        return 0
+    os.makedirs(os.path.dirname(args.out) or ".", exist_ok=True)
+    with open(args.out, "w") as f:
+        f.write(text + "\n")
+    for t in out["tasks"]:
+        jt, rh = t["joint_trajectory"], t["rehearsal"]
+        end = jt["points"][-1]["time_from_start"]
+        print(f"{t['part']:<14} {t['action']:<5} {t['arm']:<5} arm, {len(jt['points'])} trajectory points over "
+              f"{end['sec'] + end['nanosec'] / 1e9:.1f} s, rehearsal {'ok' if rh['success'] else 'FAILED'} "
+              f"({100 * rh['opened_fraction']:.0f}% open, peak {rh['peak_force_n']:.0f} N)")
+    print(f"wrote {args.out}")
     return 0
 
 
@@ -241,6 +273,10 @@ def build_parser() -> argparse.ArgumentParser:
     pl.add_argument("--noise", type=float, default=1.0, help="tracking noise in mm")
     pl.add_argument("--seed", type=int, default=0)
     pl.add_argument("--out", help="write JSON here instead of printing it")
+    pl.add_argument("--ros2", action="store_true",
+                    help="write ROS 2 messages instead: PoseStamped base, nav_msgs/Path handle path and a "
+                         "JointTrajectory rehearsed against the twin")
+    pl.add_argument("--rate", type=float, default=20.0, help="with --ros2: trajectory points per second")
     pl.set_defaults(fn=cmd_plan)
 
     tb = sub.add_parser("task-bench", help="sweep twin axis error and measure the extra grasp force it causes")
