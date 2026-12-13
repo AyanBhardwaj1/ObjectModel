@@ -37,3 +37,12 @@ What this found and what changed:
   robot. It did clear the laptop lid (+9 mm from −11 mm). A real fix needs a different grasp for doors
   (hook the free edge, or rotate the hand around the handle with a wrist-orientation task), then
   robot–object contacts on.
+- **Tried and reverted: keep the shoulder in front of the swinging door face.** The stance search was
+  limited to shoulders at least 0, 5 or 12 cm in front of the door face at every planned angle. The
+  old stance ends 27–38 cm behind the face at full opening, which is why the forearm crosses the panel.
+  But the only stances that satisfy the limit are beside the hinge, inside the door's sweep. From there,
+  on the generic arm, the hand missed the handle (35–85 mm gap) on two of the three doors tried with a 0 or
+  5 cm limit and on three of four with 12 cm. The idle hand overlapped a door by up to 29 cm, and the
+  cabinet door, when grasped, needed 359–390 N instead of 109 N (measured with MuJoCo 4.1).
+  A fixed stance with a position-only grasp cannot keep the arm out of the swing. The fix is a regrasp
+  (pull partway, then push the free edge from inside) or a step during the swing.
