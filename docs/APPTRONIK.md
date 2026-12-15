@@ -54,16 +54,16 @@ whether the twin was good enough to act on, not just good enough to look at.
 
 Task suite: every first-level door, drawer and lid on 5 objects, generic humanoid (stiff position-
 controlled arm). 7 of 10 tasks are feasible. On the dresser and fridge doors the stiff arm can't follow the wide arc
-closely enough even with the true joint (416–615 N peak, about 50 mm tracking error; Apollo opens the
-same doors at 45–50 N), so they are reported as infeasible rather than passed.
+closely enough even with the true joint (338–478 N peak; Apollo opens the
+same doors at 41–46 N), so they are reported as infeasible rather than passed.
 
 | Twin used for planning | Tasks that succeed | Median extra grasp force | Worst extra grasp force | Grasp missed |
 |---|---|---|---|---|
 | ObjectModel's measured twin | **100%** | **+0 N** | +2 N | 0 |
-| Twin + 2° axis error | 0% | +19 N | +24 N | 0 |
-| Twin + 5° axis error | 0% | +50 N | +77 N | 0 |
-| Twin + 10° axis error | 0% | +79 N | +120 N | 5 |
-| Twin + 15° axis error | 0% | +125 N | +181 N | 5 |
+| Twin + 2° axis error | 0% | +19 N | +28 N | 0 |
+| Twin + 5° axis error | 0% | +50 N | +62 N | 0 |
+| Twin + 10° axis error | 0% | +82 N | +125 N | 5 |
+| Twin + 15° axis error | 0% | +127 N | +185 N | 5 |
 
 On a stiff arm even a 2° axis error makes the arm fight the joint. At 10° the twin also places the
 drawer handles off the drawer fronts, so the hand misses; the 10° and 15° force figures come from the
@@ -71,24 +71,24 @@ drawer handles off the drawer fronts, so the hand misses; the 10° and 15° forc
 
 ObjectModel's twins average 0.18° of axis error at 1 mm tracking noise (main README benchmark; at most
 0.35° in these task runs), but 0.7° at 3 mm noise. That is inside the stiff arm's tolerance, though not
-by a wide margin: failures begin between 0.5° and 1°. Noisier captures need a more compliant controller.
+by a wide margin: the first failure is at 0.5° (the cabinet door, 10.7 N over the true-joint plan against a 10 N margin). Noisier captures need a more compliant controller.
 
 On the public Apollo model (`objectmodel task-bench --robot apollo`), all 10 tasks are feasible.
 Its joints are compliant, so a wrong twin shows up as hand-path deviation rather than force:
 
 | Twin used for planning | Tasks that succeed | Grasp missed | Median extra hand deviation | Worst extra grasp force |
 |---|---|---|---|---|
-| ObjectModel's measured twin | **100%** | 0 | +0 mm | +6 N |
+| ObjectModel's measured twin | **100%** | 0 | +0 mm | +5 N |
 | Twin + 1° | 100% | 0 | +0 mm | +5 N |
 | Twin + 2° | 100% | 0 | −1 mm | +2 N |
-| Twin + 5° | 100% | 0 | +4 mm | +5 N |
-| Twin + 10° | 80% | 2 | +22 mm | +7 N |
-| Twin + 15° | 60% | 2 | +42 mm | +23 N |
+| Twin + 5° | 100% | 0 | +4 mm | +6 N |
+| Twin + 10° | 80% | 2 | +22 mm | +9 N |
+| Twin + 15° | 60% | 2 | +42 mm | +25 N |
 
-A finer sweep on the stiff arm (`docs/task_bench.md`) puts the threshold near 1°: every degree of axis
-error costs about 9 N of extra grasp force, all 7 tasks pass at +0.5°, 4 of 7 at +1° and 1 of 7 at +1.5°.
+A finer sweep on the stiff arm (`docs/task_bench.md`) puts the threshold between 0.5° and 1°: every degree of axis
+error costs about 9 N of extra grasp force, 6 of 7 tasks pass at +0.5°, 4 of 7 at +1° and 1 of 7 at +1.5°.
 
-Takeaway: how accurate a twin must be depends on the controller. A stiff arm needs it within ~1°; a
+Takeaway: how accurate a twin must be depends on the controller. A stiff arm needs it within about half a degree; a
 compliant one tolerates ~5° but pays in path error, which matters near obstacles. Force alone is not a
 complete twin-quality metric, so the bench reports both.
 
@@ -133,11 +133,11 @@ MUJOCO_GL=egl objectmodel task fridge --robot apollo --video fridge.mp4
   Next: couple this to a whole-body controller so the robot can step and crouch to low handles.
 - **Robot–object contacts are off** during the task, so the run *measures* clearance instead
   (`docs/clearance.md`). That check found Apollo's idle arm swinging up to 24 cm into the object when
-  the torso turned; the idle arm now stays at its side, and everything but the working forearm keeps at
-  least 41 mm clear in all ten tasks. Still open: the working forearm cuts into swinging doors (up to
-  12 cm on Apollo, 5 cm on the generic arm) and Apollo's into drawer fronts (up to 4 cm), because the IK
-  controls hand position, not orientation.
-  Next: orientation-aware IK, then contacts on.
+  the torso turned; the idle arm now stays at its side. A per-step clearance log then showed that the
+  working forearm's overlap (up to 12 cm on Apollo) came from the starting pose, not the opening. The arm
+  now starts in a ready pose in front of the part, and on Apollo nothing touches the object in any of the
+  ten tasks (closest +9 mm). Still open: the generic arm's forearm grazes swinging doors by up to 22 mm.
+  Next: contacts on.
 - **The control loop runs in Python.** The C++ core has the DLS solve, but FK and Jacobians still come from MuJoCo. Next: move the
   1 kHz loop into C++. Plans already export as ROS 2 messages (`objectmodel plan --ros2`); a node that
   serves them on request is the next step there.

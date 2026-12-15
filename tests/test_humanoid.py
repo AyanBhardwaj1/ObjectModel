@@ -183,3 +183,39 @@ def _door():
     obj = s.kitchen_cabinet()
     truth = ground_truth_model(obj, s.generate_tracks(obj, seed=0))
     return truth, next(j for j in truth.joints if j.child == "door")
+
+
+def _door_run(**kw):
+    from objectmodel.export import to_mjcf
+    from objectmodel.humanoid import execute
+    from objectmodel.tasks import work_height_lift
+
+    truth, j = _door()
+    robot = kw.pop("robot", None) or get_robot("generic")
+    return execute(to_mjcf(truth), j.child, j.name, closed_and_open(truth, j), truth, j, robot=robot,
+                   lift=work_height_lift(truth, j, robot), log=True, **kw)
+
+
+def test_the_arm_starts_outside_the_object():
+    """Standing at a door, the default pose had the forearm 6 cm inside the cabinet before the task began."""
+    ready, old = _door_run(), _door_run(ready_start=False)
+    first = lambda r: next(c for c in r.log["clearance"] if c < 5.0)  # the first 20 Hz sample
+    assert first(old) < -0.03  # the old start overlapped the cabinet
+    assert first(ready) > 0.05  # the ready pose waits in front of it
+    reach = np.array(ready.log["phase"]) <= 1
+    assert np.min(np.array(ready.log["clearance"])[reach]) > 0.05  # and the reach stays clear
+    assert ready.success and ready.min_clearance_mm > old.min_clearance_mm + 20
+    assert ready.peak_force_n <= old.peak_force_n + 5  # no extra effort for the cleaner start
+
+
+def test_log_records_clearance_every_control_step():
+    r = _door_run()
+    assert len(r.log["clearance"]) == len(r.log["t"])
+    assert min(r.log["clearance"]) == pytest.approx(r.min_clearance_mm / 1000, abs=1e-9)
+
+
+@pytest.mark.skipif(menagerie_path() is None, reason="MuJoCo Menagerie (Apollo model) not installed")
+def test_apollo_door_keeps_the_whole_arm_clear():
+    """With the ready start, Apollo opens the cabinet door without any robot geom (forearm included) touching it."""
+    r = _door_run(robot=get_robot("apollo"))
+    assert r.success and r.min_clearance_mm > 0

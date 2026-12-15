@@ -36,6 +36,8 @@ FEASIBLE_FORCE_N = 120.0  # a task is feasible for a robot if, planned with the 
 FORCE_MARGIN_N = 10.0  # a twin plan succeeds if it needs at most this much more peak force than the true joint
 OPEN_FRACTION = 0.85  # of the observed range
 
+READY_BACK = 0.0  # metres the ready point sits behind the pre-grasp point (more back-off made the lid grasp marginal)
+READY_IK_ITERS = 60  # kinematic IK passes (3 steps each) to put the arm there before the simulation starts
 PHASES = (("reach", 1.6), ("approach", 1.0), ("open", 4.0), ("hold", 0.6))
 
 ARM_JOINTS = (  # name, axis, range (rad), default
@@ -406,12 +408,14 @@ def _smooth(s: float) -> float:
 def execute(world_mjcf: str, world_child: str, world_joint: str, world_q: tuple[float, float],
             twin: ArticulatedModel, twin_joint: Joint, robot=None, lift: float = 0.0,
             render: bool = False, fps: int = 30, size=(960, 540), log: bool = False,
-            handle_shift: np.ndarray | None = None) -> TaskResult:
+            handle_shift: np.ndarray | None = None, ready_start: bool = True) -> TaskResult:
     """Plan with the twin, act in the world.
 
     world_q is (closed, open) for the world's own joint, which may use the opposite sign convention
     from the twin's; it is used only to set the starting state and to score the result.
     lift raises the whole object (on a stand) to a robot's working height.
+    ready_start=False starts the arm in the robot's default pose (the behaviour before the ready pose,
+    kept for comparison).
     """
     import re
 
@@ -485,15 +489,24 @@ def execute(world_mjcf: str, world_child: str, world_joint: str, world_q: tuple[
         raise ValueError("scene is missing: " + ", ".join(missing))
     q_ref = d.qpos[arm_q].copy()
     pairs = _clearance_pairs(mujoco, m, root, site, child, robot)
-    clearance, clear_body = float("inf"), -1
+    clearance, clear_body, clr_now = float("inf"), -1, CLEARANCE_MAX
     ik = mujoco.MjData(m)  # kinematic copy: IK runs on the reference pose, the servos track it
 
     pre = handle_w + aff.normal * 0.12
+    if ready_start:
+        # start with the hand at a ready point in front of the part, not wherever the default pose puts it:
+        # standing this close, the default pose has the forearm inside the cabinet before the task begins
+        ready = pre + aff.normal * READY_BACK
+        for _ in range(READY_IK_ITERS):
+            q_ref = _ik_step(mujoco, m, ik, d, q_ref, arm, arm_q, arm_v, site, ready, default)
+        d.qpos[arm_q] = q_ref
+        d.ctrl[arm_acts] = q_ref
+        mujoco.mj_forward(m, d)
     ends = np.cumsum([dur for _, dur in PHASES])
     total = float(ends[-1])
     steps_per_ctrl = int(round(1.0 / (CTRL_HZ * SIM_DT)))
     forces, tracks, frames = [], [], []
-    rec = {k: [] for k in ("t", "phase", "q_ref", "q", "hand", "target", "object_q", "grasp_force")} if log else None
+    rec = {k: [] for k in ("t", "phase", "q_ref", "q", "hand", "target", "object_q", "grasp_force", "clearance")} if log else None
     phase_names = [p for p, _ in PHASES]
     renderer = None
     if render:
@@ -550,6 +563,7 @@ def execute(world_mjcf: str, world_child: str, world_joint: str, world_q: tuple[
             if rec is not None:
                 rows_ = np.flatnonzero(d.efc_type[: d.nefc] == mujoco.mjtConstraint.mjCNSTR_EQUALITY)
                 rec["t"].append(t)
+                rec["clearance"].append(clr_now)  # latest 20 Hz sample (it lags by up to 4 control steps)
                 rec["phase"].append(int(np.searchsorted(ends, t, side="right")))
                 rec["q_ref"].append(q_ref.copy())
                 rec["q"].append(d.qpos[arm_q].copy())
@@ -558,8 +572,10 @@ def execute(world_mjcf: str, world_child: str, world_joint: str, world_q: tuple[
                 rec["object_q"].append(float(d.qpos[qadr]))
                 rec["grasp_force"].append(float(np.linalg.norm(d.efc_force[rows_])) if (len(rows_) and d.eq_active[eq]) else 0.0)
             if (step // steps_per_ctrl) % 5 == 0:  # 20 Hz is plenty to catch an arm sweeping into the object
+                clr_now = CLEARANCE_MAX
                 for gr, go in pairs:
                     dist = mujoco.mj_geomDistance(m, d, gr, go, CLEARANCE_MAX, None)  # capped at CLEARANCE_MAX
+                    clr_now = min(clr_now, dist)
                     if dist < clearance and dist < CLEARANCE_MAX:
                         clearance, clear_body = dist, m.geom_bodyid[gr]
             if ends[1] <= t < ends[3] and d.eq_active[eq]:

@@ -183,7 +183,7 @@ MUJOCO_GL=egl objectmodel task fridge --robot apollo --video fridge.mp4
 | + 1° axis error | 57% | +9 N | 0 |
 | + 2° | 0% | +19 N | 0 |
 | + 5° | 0% | +50 N | 0 |
-| + 10° | 0% | +79 N | 5 |
+| + 10° | 0% | +82 N | 5 |
 
 A task is *feasible* when the plan with the true joint grasps, reaches at least 90% of the planned
 opening and peaks at 120 N or less. A twin *succeeds* when it does the same within 10 N of that plan. Three wide doors are
@@ -204,8 +204,9 @@ How it works:
 Limits:
 - No finger closure.
 - The pelvis is held fixed, with no squatting; low furniture sits on a stand for the standing robot.
-- No robot-object contact during the task; clearance is measured instead (`docs/clearance.md`). The working
-  forearm still cuts into swinging doors (and on Apollo into drawer fronts), because the IK controls hand position only.
+- No robot-object contact during the task; clearance is measured instead (`docs/clearance.md`). The arm
+  starts in a ready pose in front of the part, and on Apollo nothing touches the object in any of the ten
+  tasks (closest +9 mm). The generic arm's forearm still grazes swinging doors by up to 22 mm.
 
 Details and role mapping: [`docs/APPTRONIK.md`](docs/APPTRONIK.md).
 ObjectModel is an independent project, not affiliated with Apptronik.
