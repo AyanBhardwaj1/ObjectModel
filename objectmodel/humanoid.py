@@ -309,6 +309,9 @@ class TaskResult:
     grasp_gap_mm: float = 0.0  # hand-to-part distance when the hand tried to close
     min_clearance_mm: float = float("inf")  # closest robot (hand excluded) came to the object; < 0 overlaps
     clearance_body: str = ""  # the robot body at that closest approach
+    contacts: bool = False  # robot-object contacts were on (see execute)
+    peak_contact_n: float = 0.0  # largest total normal force between robot and object outside the grasp
+    contact_body: str = ""  # the robot body carrying most of that force
     frames: list = field(default_factory=list, repr=False)
     log: dict = field(default_factory=dict, repr=False)  # per-control-step demonstration data
 
@@ -400,6 +403,52 @@ def _clearance_pairs(mujoco, m, robot_root: int, site: int, part: int, robot) ->
     return [(gr, go) for gr in range(m.ngeom) if robot_geom(gr) for go in obj]
 
 
+# collision bits for contacts=True: (contype, conaffinity); two geoms touch when either one's contype
+# shares a bit with the other's conaffinity
+_PART, _OBJECT = (4, 0), (8, 0)  # the moving part; the rest of the object and its stand (never each other)
+_HAND, _BODY = (2, 0), (2, 12)  # the holding hand meets nothing (the grasp is a constraint, not fingers); the rest of the robot meets the object
+
+
+def _set_contacts(mujoco, m, robot_root: int, site: int, part: int, robot, solid_object: bool) -> tuple[set, set]:
+    """Set collision bits: robot geoms never collide with each other or the floor, and with
+    solid_object the object is solid to the robot (see the bits above).
+
+    The robot's base is welded to the world, so MuJoCo does not filter contacts between it and its child
+    bodies: the generic arm's shoulder spheres sat inside its torso and pushed on it (up to tens of kN)
+    throughout every task, and its forearm hit the torso. The arm relies on joint limits instead.
+    Returns (robot geoms, object geoms) for the contact-force report."""
+    def ancestors(b):
+        out = []
+        while b > 0:
+            out.append(b)
+            b = m.body_parentid[b]
+        return out
+
+    hand = ancestors(m.site_bodyid[site])[: robot.hand_links]
+    obj_root = ancestors(part)[-1]
+    stand = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, "stand")
+    robot_geoms, object_geoms = set(), set()
+    for g in range(m.ngeom):
+        chain = ancestors(m.geom_bodyid[g])
+        if robot_root in chain:
+            solid = m.geom_group[g] == robot.collision_group if robot.collision_group is not None else \
+                (m.geom_contype[g] or m.geom_conaffinity[g])
+            if solid:
+                m.geom_contype[g], m.geom_conaffinity[g] = _HAND if any(h in chain for h in hand) else _BODY
+                robot_geoms.add(g)
+        elif solid_object and (obj_root in chain or g == stand):
+            m.geom_contype[g], m.geom_conaffinity[g] = _PART if part in chain else _OBJECT
+            object_geoms.add(g)
+    # MuJoCo filters by body first, with each body's bits (the OR of its geoms') fixed at compile time
+    m.body_contype[:] = 0
+    m.body_conaffinity[:] = 0
+    for g in range(m.ngeom):
+        b = m.geom_bodyid[g]
+        m.body_contype[b] |= m.geom_contype[g]
+        m.body_conaffinity[b] |= m.geom_conaffinity[g]
+    return robot_geoms, object_geoms
+
+
 def _smooth(s: float) -> float:
     s = min(max(s, 0.0), 1.0)
     return s * s * (3 - 2 * s)
@@ -408,7 +457,7 @@ def _smooth(s: float) -> float:
 def execute(world_mjcf: str, world_child: str, world_joint: str, world_q: tuple[float, float],
             twin: ArticulatedModel, twin_joint: Joint, robot=None, lift: float = 0.0,
             render: bool = False, fps: int = 30, size=(960, 540), log: bool = False,
-            handle_shift: np.ndarray | None = None, ready_start: bool = True) -> TaskResult:
+            handle_shift: np.ndarray | None = None, ready_start: bool = True, contacts: bool = False) -> TaskResult:
     """Plan with the twin, act in the world.
 
     world_q is (closed, open) for the world's own joint, which may use the opposite sign convention
@@ -416,6 +465,9 @@ def execute(world_mjcf: str, world_child: str, world_joint: str, world_q: tuple[
     lift raises the whole object (on a stand) to a robot's working height.
     ready_start=False starts the arm in the robot's default pose (the behaviour before the ready pose,
     kept for comparison).
+    contacts=True makes the object solid to the robot: any robot collision geom that meets it is pushed
+    back, and the force is reported as peak_contact_n. The holding hand still passes through the object:
+    the grasp is a constraint, not finger contact, and the palm model is wider than a real grip on a handle.
     """
     import re
 
@@ -432,7 +484,7 @@ def execute(world_mjcf: str, world_child: str, world_joint: str, world_q: tuple[
     path, side, shoulder, base, yaw = _plan_body(twin, twin_joint, aff, robot, up)
     left = np.cross([0, 0, 1], -aff.normal)
     sgn = 1.0 if side == "r" else -1.0
-    world = world_mjcf.replace('contype="1" conaffinity="1"', 'contype="0" conaffinity="0"')
+    world = world_mjcf if contacts else world_mjcf.replace('contype="1" conaffinity="1"', 'contype="0" conaffinity="0"')
     if lift:
         # put the object on a stand: shift its root body and draw the stand under it
         def shift(mm):
@@ -489,6 +541,8 @@ def execute(world_mjcf: str, world_child: str, world_joint: str, world_q: tuple[
         raise ValueError("scene is missing: " + ", ".join(missing))
     q_ref = d.qpos[arm_q].copy()
     pairs = _clearance_pairs(mujoco, m, root, site, child, robot)
+    robot_geoms, object_geoms = _set_contacts(mujoco, m, root, site, child, robot, contacts)
+    contact_peak, contact_body, f6 = 0.0, -1, np.zeros(6)
     clearance, clear_body, clr_now = float("inf"), -1, CLEARANCE_MAX
     ik = mujoco.MjData(m)  # kinematic copy: IK runs on the reference pose, the servos track it
 
@@ -578,6 +632,20 @@ def execute(world_mjcf: str, world_child: str, world_joint: str, world_q: tuple[
                     clr_now = min(clr_now, dist)
                     if dist < clearance and dist < CLEARANCE_MAX:
                         clearance, clear_body = dist, m.geom_bodyid[gr]
+            if contacts:
+                push, per = 0.0, {}
+                for i in range(d.ncon):
+                    g1, g2 = d.contact[i].geom1, d.contact[i].geom2
+                    gr = g1 if g1 in robot_geoms and g2 in object_geoms else g2 if g2 in robot_geoms and g1 in object_geoms else -1
+                    if gr < 0:
+                        continue
+                    mujoco.mj_contactForce(m, d, i, f6)
+                    push += abs(f6[0])
+                    per[m.geom_bodyid[gr]] = per.get(m.geom_bodyid[gr], 0.0) + abs(f6[0])
+                if push > contact_peak:
+                    contact_peak, contact_body = push, max(per, key=per.get)
+                if rec is not None:
+                    rec.setdefault("contact_force", []).append(push)
             if ends[1] <= t < ends[3] and d.eq_active[eq]:
                 rows = np.flatnonzero(d.efc_type[: d.nefc] == mujoco.mjtConstraint.mjCNSTR_EQUALITY)
                 forces.append(float(np.linalg.norm(d.efc_force[rows])) if len(rows) else 0.0)
@@ -597,7 +665,9 @@ def execute(world_mjcf: str, world_child: str, world_joint: str, world_q: tuple[
     res = TaskResult(twin_joint.name, aff.kind, float(opened), peak, float(np.mean(forces)) if forces else 0.0,
                      1000 * max(tracks) if tracks else 0.0, False, grasped, 1000 * grasp_gap,
                      min_clearance_mm=1000 * min(clearance, CLEARANCE_MAX) if pairs else float("inf"),
-                     clearance_body=mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, clear_body) or "" if clear_body >= 0 else "")
+                     clearance_body=mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, clear_body) or "" if clear_body >= 0 else "",
+                     contacts=contacts, peak_contact_n=contact_peak,
+                     contact_body=mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, contact_body) or "" if contact_body >= 0 else "")
     res.success = judge(res)
     res.frames = frames
     if rec is not None:

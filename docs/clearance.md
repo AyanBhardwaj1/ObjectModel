@@ -9,7 +9,7 @@ means overlap. Measured twin, no added error, MuJoCo 4.1. Reproduce with `TaskRe
 (also printed by `objectmodel task`); the demonstration log (`log=True`) has the distance at every control
 step under `clearance`, so you can see *when* it happens.
 
-| object / part | generic, old start | generic, ready start | Apollo, old start | Apollo, ready start |
+| object / part | generic, old start | generic, ready start (before the self-collision fix) | Apollo, old start | Apollo, ready start |
 |---|---|---|---|---|
 | kitchen_cabinet / door | -60 mm (l_forearm) | -4 mm (l_forearm) | -117 mm (l_wrist_roll_link) | **+28 mm** |
 | kitchen_cabinet / drawer | +30 mm | +30 mm | -38 mm (r_wrist_roll_link) | **+47 mm** |
@@ -37,10 +37,19 @@ What this found and what changed:
   Apollo **nothing touches the object in any of the ten tasks** (closest +9 mm), all ten still succeed,
   and the axis-error sweep is unchanged (`docs/task_bench_apollo.md`). `execute(..., ready_start=False)`
   keeps the old start for comparison.
-- **Still open on the generic arm: its forearm grazes the four doors by 4–22 mm** while they swing
-  (the worst overlap was 33–71 mm before). The ready start also costs it some tolerance on the cabinet door:
-  planned from a twin with 0.5° of axis error it now needs 10.7 N more than the true-joint plan (was 3.4 N),
-  just over the 10 N success margin (`docs/task_bench.md`).
+- **The generic robot collided with itself (fixed Dec 16).** Its base is welded to the world, so MuJoCo
+  did not filter contacts between the torso and the arms: the shoulder spheres sat inside the torso and
+  pushed on it throughout every task, and the left forearm hit it (up to 350 N). That was most of the
+  generic arm's grasp force (107 N on the cabinet door, now 2 N) and why three doors looked infeasible.
+  Robot geoms no longer collide with each other or the floor, as was already the case on Apollo, whose
+  collision shapes ship with every collision bit off.
+- **Contacts on (`--contacts`).** The object is made solid to the robot: everything but the holding hand
+  collides with it (the hand passes through, since the grasp is a constraint, not fingers), and the run
+  reports the peak robot–object contact force. **Apollo touches nothing in any of the ten tasks** (0 N)
+  and its whole axis-error sweep is the same as with contacts off (`docs/task_bench_apollo_contacts.md`).
+  The generic arm's forearm overlaps the fridge doors and the laptop lid by 10–12 mm, so with contacts on
+  it pushes them (up to about 900 N on a fridge door) and those 3 tasks become infeasible; the other 7 are
+  unchanged (`docs/task_bench_contacts.md`).
 - **Tried before the cause was found, and reverted:**
   - *A soft forearm-direction task in the IK.* Two extra DLS rows (weight 0.5) steered the forearm's
     horizontal direction into the part's face. The doors still overlapped by 47–58 mm, and the cabinet door
@@ -54,5 +63,5 @@ What this found and what changed:
     after the release, so the hand was more than the 30 mm grasp tolerance from the inner face.
 
   All three targeted the opening. As the per-step log later showed, Apollo's arm was already clear there.
-- **Next: contacts on.** With Apollo clear of every object, robot–object contacts can be enabled so a
-  wrong twin also shows up as the arm being pushed by the part.
+- **Next:** an arm posture term for the generic arm's door and lid swings, and finger contact instead of the
+  grasp constraint.

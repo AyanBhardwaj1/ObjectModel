@@ -2,26 +2,24 @@
 
 | axis error | feasible tasks | succeed | grasp missed | median extra grasp force | worst extra grasp force | median extra hand deviation |
 |---|---|---|---|---|---|---|
-| measured twin | 7 | 100% | 0 | +0 N | +2 N | +0 mm |
-| twin + 0.5° | 7 | 86% | 0 | +4 N | +11 N | -0 mm |
-| twin + 1° | 7 | 57% | 0 | +9 N | +16 N | -1 mm |
-| twin + 1.5° | 7 | 14% | 0 | +14 N | +22 N | -1 mm |
-| twin + 2° | 7 | 0% | 0 | +19 N | +28 N | -0 mm |
-| twin + 5° | 7 | 0% | 0 | +50 N | +62 N | +7 mm |
-| twin + 10° | 7 | 0% | 5 | +82 N | +125 N | +7 mm |
-| twin + 15° | 7 | 0% | 5 | +127 N | +185 N | +18 mm |
-
-Infeasible for this robot even with the true joint (excluded): dresser/door, fridge/left_door, fridge/right_door.
+| measured twin | 10 | 100% | 0 | +0 N | +1 N | +0 mm |
+| twin + 0.5° | 10 | 100% | 0 | +2 N | +4 N | +0 mm |
+| twin + 1° | 10 | 90% | 0 | +8 N | +10 N | +1 mm |
+| twin + 1.5° | 10 | 20% | 0 | +14 N | +17 N | +3 mm |
+| twin + 2° | 10 | 0% | 0 | +20 N | +25 N | +5 mm |
+| twin + 5° | 10 | 0% | 0 | +52 N | +82 N | +15 mm |
+| twin + 10° | 10 | 0% | 2 | +106 N | +143 N | +30 mm |
+| twin + 15° | 10 | 0% | 7 | +174 N | +220 N | +53 mm |
 
 | axis error | drawers and slides: extra force | doors and lids: extra force |
 |---|---|---|
-| measured twin | +0 N (max +2) | +2 N (max +2) |
-| twin + 0.5° | +4 N (max +6) | +5 N (max +11) |
-| twin + 1° | +9 N (max +11) | +14 N (max +16) |
-| twin + 1.5° | +14 N (max +15) | +16 N (max +22) |
-| twin + 2° | +19 N (max +20) | +19 N (max +28) |
-| twin + 5° | +50 N (max +50) | +36 N (max +62) |
-| twin + 10° | n/a | +82 N (max +125) |
-| twin + 15° | n/a | +127 N (max +185) |
+| measured twin | +0 N (max +1) | +0 N (max +0) |
+| twin + 0.5° | +2 N (max +4) | +2 N (max +4) |
+| twin + 1° | +8 N (max +10) | +8 N (max +10) |
+| twin + 1.5° | +13 N (max +15) | +15 N (max +17) |
+| twin + 2° | +18 N (max +21) | +22 N (max +25) |
+| twin + 5° | +51 N (max +54) | +66 N (max +82) |
+| twin + 10° | +105 N (max +108) | +114 N (max +143) |
+| twin + 15° | n/a | +174 N (max +220) |
 
-Generic arm, measured twin plus 0.5° steps near the threshold. Raw rows: `task_bench.json` (the 0–1.5° rows are also in `task_bench_fine.json`).
+Generic arm, measured twin plus 0.5° steps near the threshold. Raw rows: `task_bench.json` (the 0–1.5° rows are also in `task_bench_fine.json`). With robot–object contacts on: `task_bench_contacts.md`.

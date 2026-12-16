@@ -107,7 +107,8 @@ def cmd_task(args) -> int:
         print(f"unknown object {args.object!r}; choose from {', '.join(s.CATALOGUE)}", file=sys.stderr)
         return 2
     cases = run_task(args.object, seed=args.seed, noise_mm=args.noise, perturb_deg=args.perturb,
-                     joints=args.joint or None, robot=args.robot, render=bool(args.video), log=bool(args.demo))
+                     joints=args.joint or None, robot=args.robot, render=bool(args.video), log=bool(args.demo),
+                     contacts=args.contacts)
     if not cases:
         print("no openable first-level joints found", file=sys.stderr)
         return 1
@@ -117,6 +118,8 @@ def cmd_task(args) -> int:
               f"(oracle {c.oracle.peak_force_n:6.1f} N)  tracking {r.max_track_mm:5.1f} mm  axis error {c.axis_error_deg:4.1f}°  "
               f"{'OK' if c.success else 'FAIL'}")
         print(f"  {'':<24} closest body part to the object (hand excluded): {r.min_clearance_mm:+.0f} mm ({r.clearance_body})")
+        if r.contacts:
+            print(f"  {'':<24} peak robot-object contact force: {r.peak_contact_n:.1f} N" + (f" ({r.contact_body})" if r.contact_body else ""))
         if args.demo:
             out = args.demo if len(cases) == 1 else args.demo.replace(".npz", f"_{c.joint}.npz")
             r.save_demo(out, object=c.object, part=c.joint, robot=args.robot, perturb_deg=args.perturb)
@@ -191,7 +194,7 @@ def _plan_ros2(args) -> int:
 def cmd_task_bench(args) -> int:
     from .task_bench import by_kind_table, summary_table, sweep, to_json
 
-    rows = sweep(errors=tuple(float(e) for e in args.errors), robot=args.robot)
+    rows = sweep(errors=tuple(float(e) for e in args.errors), robot=args.robot, contacts=args.contacts)
     text = "## Twin accuracy vs humanoid effort\n\n" + summary_table(rows) + "\n\n" + by_kind_table(rows) + "\n"
     print(text)
     if args.out:
@@ -264,6 +267,7 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("--seed", type=int, default=0)
     t.add_argument("--video", help="write an MP4 of the run (needs MUJOCO_GL=egl or osmesa)")
     t.add_argument("--demo", help="write the run as a demonstration .npz (joint refs, hand path, object state, grasp force)")
+    t.add_argument("--contacts", action="store_true", help="make the object solid to the robot (the holding hand still passes through)")
     t.set_defaults(fn=cmd_task)
 
     pl = sub.add_parser("plan", help="export the twin-based task plan (handle, approach, stance, path) as JSON")
@@ -283,6 +287,7 @@ def build_parser() -> argparse.ArgumentParser:
     tb.add_argument("--errors", nargs="+", default=["0", "2", "5", "10", "15"])
     tb.add_argument("--robot", default="generic", choices=["generic", "apollo"])
     tb.add_argument("--out")
+    tb.add_argument("--contacts", action="store_true", help="make the object solid to the robot")
     tb.set_defaults(fn=cmd_task_bench)
 
     b = sub.add_parser("bench", help="run the synthetic benchmark")

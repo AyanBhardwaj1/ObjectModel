@@ -177,17 +177,18 @@ bash scripts/fetch_menagerie.sh                   # public Apollo model (Google 
 MUJOCO_GL=egl objectmodel task fridge --robot apollo --video fridge.mp4
 ```
 
-| Twin used for planning (generic arm, 7 feasible tasks) | Succeed | Median extra grasp force | Grasp missed |
+| Twin used for planning (generic arm, 10 tasks) | Succeed | Median extra grasp force | Grasp missed |
 |---|---|---|---|
 | Measured twin | 100% | +0 N | 0 |
-| + 1° axis error | 57% | +9 N | 0 |
-| + 2° | 0% | +19 N | 0 |
-| + 5° | 0% | +50 N | 0 |
-| + 10° | 0% | +82 N | 5 |
+| + 1° axis error | 90% | +8 N | 0 |
+| + 2° | 0% | +20 N | 0 |
+| + 5° | 0% | +52 N | 0 |
+| + 10° | 0% | +106 N | 2 |
 
 A task is *feasible* when the plan with the true joint grasps, reaches at least 90% of the planned
-opening and peaks at 120 N or less. A twin *succeeds* when it does the same within 10 N of that plan. Three wide doors are
-infeasible for the generic stiff arm (it cannot follow their arc closely enough) and are listed as such.
+opening and peaks at 120 N or less. A twin *succeeds* when it does the same within 10 N of that plan. With `--contacts` the object is solid
+to the robot; the generic arm's forearm then pushes on both fridge doors and the laptop lid, so those 3
+become infeasible (`docs/task_bench_contacts.md`). Apollo touches nothing in any task.
 
 On the compliant Apollo model all 10 tasks are feasible. It tolerates more error, and shows it as
 hand-path deviation rather than force: 100% success up to +5°, then 80% at +10° (2 handles missed,
@@ -206,7 +207,8 @@ Limits:
 - The pelvis is held fixed, with no squatting; low furniture sits on a stand for the standing robot.
 - No robot-object contact during the task; clearance is measured instead (`docs/clearance.md`). The arm
   starts in a ready pose in front of the part, and on Apollo nothing touches the object in any of the ten
-  tasks (closest +9 mm). The generic arm's forearm still grazes swinging doors by up to 22 mm.
+  tasks (closest +9 mm), with contacts on or off (`--contacts`). The generic arm's forearm still overlaps the
+  fridge doors and the laptop lid by 10–12 mm, which with contacts on means pushing on them.
 
 Details and role mapping: [`docs/APPTRONIK.md`](docs/APPTRONIK.md).
 ObjectModel is an independent project, not affiliated with Apptronik.
