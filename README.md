@@ -172,21 +172,23 @@ objectmodel task kitchen_cabinet                  # generic humanoid opens the d
 objectmodel task kitchen_cabinet --perturb 10     # same plan from a twin with a 10° axis error
 objectmodel task-bench --out docs/task_bench.md   # sweep twin error across 10 tasks
 objectmodel plan kitchen_cabinet --out plan.json  # export the task plan (handle, stance, path) as JSON
+objectmodel plan kitchen_cabinet --ros2 --out plan_ros2.json  # the same as ROS 2 messages, with the arm trajectory
 bash scripts/fetch_menagerie.sh                   # public Apollo model (Google DeepMind, Apache-2.0)
 MUJOCO_GL=egl objectmodel task fridge --robot apollo --video fridge.mp4
 ```
 
-| Twin used for planning (generic arm, 7 feasible tasks) | Succeed | Median extra grasp force | Grasp missed |
+| Twin used for planning (generic arm, 10 tasks) | Succeed | Median extra grasp force | Grasp missed |
 |---|---|---|---|
 | Measured twin | 100% | +0 N | 0 |
-| + 1° axis error | 57% | +9 N | 0 |
-| + 2° | 0% | +19 N | 0 |
-| + 5° | 0% | +50 N | 0 |
-| + 10° | 0% | +79 N | 5 |
+| + 1° axis error | 90% | +8 N | 0 |
+| + 2° | 0% | +20 N | 0 |
+| + 5° | 0% | +52 N | 0 |
+| + 10° | 0% | +106 N | 2 |
 
 A task is *feasible* when the plan with the true joint grasps, reaches at least 90% of the planned
-opening and peaks at 120 N or less. A twin *succeeds* when it does the same within 10 N of that plan. Three wide doors are
-infeasible for the generic stiff arm (it cannot follow their arc closely enough) and are listed as such.
+opening and peaks at 120 N or less. A twin *succeeds* when it does the same within 10 N of that plan. With `--contacts` the object is solid
+to the robot; the generic arm's forearm then pushes on both fridge doors and the laptop lid, so those 3
+become infeasible (`docs/task_bench_contacts.md`). Apollo touches nothing in any task.
 
 On the compliant Apollo model all 10 tasks are feasible. It tolerates more error, and shows it as
 hand-path deviation rather than force: 100% success up to +5°, then 80% at +10° (2 handles missed,
@@ -203,8 +205,10 @@ How it works:
 Limits:
 - No finger closure.
 - The pelvis is held fixed, with no squatting; low furniture sits on a stand for the standing robot.
-- No robot-object contact during the task; clearance is measured instead (`docs/clearance.md`). The working
-  forearm still cuts into swinging doors (and on Apollo into drawer fronts), because the IK controls hand position only.
+- No robot-object contact during the task; clearance is measured instead (`docs/clearance.md`). The arm
+  starts in a ready pose in front of the part, and on Apollo nothing touches the object in any of the ten
+  tasks (closest +9 mm), with contacts on or off (`--contacts`). The generic arm's forearm still overlaps the
+  fridge doors and the laptop lid by 10–12 mm, which with contacts on means pushing on them.
 
 Details and role mapping: [`docs/APPTRONIK.md`](docs/APPTRONIK.md).
 ObjectModel is an independent project, not affiliated with Apptronik.
@@ -240,10 +244,26 @@ Pages: `/` (landing, live replay), `/playground` (run a reconstruction, upload t
 `/gallery` (all demo objects), `/docs`, and a 404. The site self-hosts three.js, needs no build step, and
 honours dark mode and reduced motion.
 
+### ROS 2 messages
+
+`objectmodel plan <object> --ros2` writes each task as ROS 2 messages, as JSON dicts with the same field
+names and nesting as the `.msg` definitions. JSON is valid YAML, so a message can go straight to `ros2 topic pub`.
+
+- `base_pose` (`geometry_msgs/msg/PoseStamped`): where the robot stands, facing the part.
+- `handle_path` (`nav_msgs/msg/Path`): the handle from closed to open, in the object frame.
+- `joint_trajectory` (`trajectory_msgs/msg/JointTrajectory`): the arm reference the controller sends its
+  position servos, at `--rate` points per second (default 20). Joint names are the robot's own, so on Apollo
+  they are the Menagerie joints `torso_yaw`, `torso_pitch` and the 7 arm joints.
+
+The trajectory comes from a *rehearsal*: the same controller run against the twin's own simulation. It
+never uses the ground truth, so it is what you could send a robot before it touches the object. Each task
+records whether its rehearsal opened the part. `scripts/ros2_publish.py` publishes a trajectory with rclpy.
+The package itself does not need ROS 2.
+
 ## Development
 
 ```bash
-python -m pytest -q        # 142 tests (the Apollo test needs the model, the 6 C++ parity tests need the built core): math, estimation accuracy, export, validation, agent, video, MCP
+python -m pytest -q        # 160 tests (the Apollo tests need the model, the 6 C++ parity tests need the built core): math, estimation accuracy, export, validation, agent, video, MCP
 ```
 
 The research behind the design is in [`reports/`](reports/) with notes in [`research_notes/`](research_notes/).

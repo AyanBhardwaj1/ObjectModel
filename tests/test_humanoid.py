@@ -183,3 +183,106 @@ def _door():
     obj = s.kitchen_cabinet()
     truth = ground_truth_model(obj, s.generate_tracks(obj, seed=0))
     return truth, next(j for j in truth.joints if j.child == "door")
+
+
+def _door_run(**kw):
+    from objectmodel.export import to_mjcf
+    from objectmodel.humanoid import execute
+    from objectmodel.tasks import work_height_lift
+
+    truth, j = _door()
+    robot = kw.pop("robot", None) or get_robot("generic")
+    return execute(to_mjcf(truth), j.child, j.name, closed_and_open(truth, j), truth, j, robot=robot,
+                   lift=work_height_lift(truth, j, robot), log=True, **kw)
+
+
+def test_the_arm_starts_outside_the_object():
+    """Standing at a door, the default pose had the forearm 6 cm inside the cabinet before the task began."""
+    ready, old = _door_run(), _door_run(ready_start=False)
+    first = lambda r: next(c for c in r.log["clearance"] if c < 5.0)  # the first 20 Hz sample
+    assert first(old) < -0.03  # the old start overlapped the cabinet
+    assert first(ready) > 0.05  # the ready pose waits in front of it
+    reach = np.array(ready.log["phase"]) <= 1
+    assert np.min(np.array(ready.log["clearance"])[reach]) > 0.05  # and the reach stays clear
+    assert ready.success and ready.min_clearance_mm > old.min_clearance_mm + 20
+    assert ready.peak_force_n <= old.peak_force_n + 5  # no extra effort for the cleaner start
+
+
+def test_log_records_clearance_every_control_step():
+    r = _door_run()
+    assert len(r.log["clearance"]) == len(r.log["t"])
+    assert min(r.log["clearance"]) == pytest.approx(r.min_clearance_mm / 1000, abs=1e-9)
+
+
+@pytest.mark.skipif(menagerie_path() is None, reason="MuJoCo Menagerie (Apollo model) not installed")
+def test_apollo_door_keeps_the_whole_arm_clear():
+    """With the ready start, Apollo opens the cabinet door without any robot geom (forearm included) touching it."""
+    r = _door_run(robot=get_robot("apollo"))
+    assert r.success and r.min_clearance_mm > 0
+
+
+def _contact_pairs(**kw):
+    """(robot body, other body) names of every contact the robot makes during a cabinet-door run."""
+    import mujoco
+
+    seen = set()
+    real = mujoco.mj_step
+
+    def step(m, d, *a):
+        real(m, d, *a)
+        for i in range(d.ncon):
+            b1, b2 = (mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, m.geom_bodyid[g]) for g in (d.contact[i].geom1, d.contact[i].geom2))
+            seen.add((b1, b2))
+
+    mujoco.mj_step = step
+    try:
+        r = _door_run(**kw)
+    finally:
+        mujoco.mj_step = real
+    return r, seen
+
+
+def test_the_generic_robot_does_not_collide_with_itself():
+    """Its base is welded to the world, so MuJoCo did not filter shoulder-torso contacts: the shoulders sat
+    inside the torso and pushed on it through every task."""
+    r, seen = _contact_pairs()
+    robot = {"humanoid"} | {f"{s}_{p}" for s in "lr" for p in ("shoulder", "forearm", "hand")}
+    assert not [p for p in seen if p[0] in robot and p[1] in robot]
+    assert r.success and r.peak_force_n < 20  # without the self-contact the arm follows the door easily
+
+
+def test_contacts_make_the_object_solid_to_the_robot():
+    import mujoco
+    from objectmodel.export import to_mjcf
+    from objectmodel.humanoid import _set_contacts
+
+    truth, j = _door()
+    robot = get_robot("generic")
+    m = mujoco.MjModel.from_xml_string(robot.compose(to_mjcf(truth), np.array([0.0, -1.0, 0.5]), 0.0, j.child, "l"))
+    root = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, robot.root_body)
+    site = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_SITE, robot.grip_site("l"))
+    part = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, j.child)
+    robot_geoms, object_geoms = _set_contacts(mujoco, m, root, site, part, robot, True)
+    meets = lambda a, b: bool(m.geom_contype[a] & m.geom_conaffinity[b] or m.geom_contype[b] & m.geom_conaffinity[a])
+    hand = {g for g in robot_geoms if m.geom_bodyid[g] == m.site_bodyid[site]}
+    body = robot_geoms - hand
+    assert hand and body and object_geoms
+    assert all(meets(r, o) for r in body for o in object_geoms)  # forearm, torso ... hit the object
+    assert not any(meets(h, o) for h in hand for o in object_geoms)  # the holding hand passes through
+    assert not any(meets(a, b) for a in robot_geoms for b in robot_geoms)  # no self-collision
+    assert not any(meets(a, b) for a in object_geoms for b in object_geoms)  # the object's parts do not jam
+    for g in list(body)[:1] + list(object_geoms)[:1]:  # body-level filter bits follow the geoms
+        assert m.body_contype[m.geom_bodyid[g]] & m.geom_contype[g] == m.geom_contype[g]
+
+
+def test_contact_force_is_reported_when_the_arm_pushes_the_object():
+    (free,) = run_task("drawer_cabinet", oracle=False, contacts=True)
+    assert free.result.contacts and free.result.success and free.result.peak_contact_n == 0.0
+    (lid,) = run_task("laptop", oracle=False, contacts=True)  # the forearm overlaps the lid by a few mm
+    assert lid.result.peak_contact_n > 20 and lid.result.contact_body.endswith("forearm")
+
+
+@pytest.mark.skipif(menagerie_path() is None, reason="MuJoCo Menagerie (Apollo model) not installed")
+def test_apollo_opens_with_contacts_on_and_touches_nothing():
+    r = _door_run(robot=get_robot("apollo"), contacts=True)
+    assert r.success and r.peak_contact_n == 0.0
