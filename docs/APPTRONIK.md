@@ -53,7 +53,7 @@ whether the twin was good enough to act on, not just good enough to look at.
 ## Results (reproduce: `objectmodel task-bench`, `objectmodel task fridge --robot apollo`)
 
 Task suite: every first-level door, drawer and lid on 5 objects, generic humanoid (stiff position-
-controlled arm). All 10 tasks are feasible: with the true joint every one opens at 6 N or less. (Until
+controlled arm). All 10 tasks are feasible: with the true joint every one opens at 14 N or less, with contacts on or off. (Until
 Dec 16 the generic arm's shoulders sat inside its own torso, and MuJoCo did not filter those contacts
 because the base is welded to the world. The self-contact cost it tens of newtons on every task and made
 three doors look infeasible. Robot self-collision is now off, as it already was on Apollo.)
@@ -61,10 +61,10 @@ three doors look infeasible. Robot self-collision is now off, as it already was 
 | Twin used for planning | Tasks that succeed | Median extra grasp force | Worst extra grasp force | Grasp missed |
 |---|---|---|---|---|
 | ObjectModel's measured twin | **100%** | **+0 N** | +1 N | 0 |
-| Twin + 2° axis error | 0% | +20 N | +25 N | 0 |
-| Twin + 5° axis error | 0% | +52 N | +82 N | 0 |
-| Twin + 10° axis error | 0% | +106 N | +143 N | 2 |
-| Twin + 15° axis error | 0% | +174 N | +220 N | 7 |
+| Twin + 2° axis error | 10% | +20 N | +30 N | 0 |
+| Twin + 5° axis error | 0% | +53 N | +80 N | 0 |
+| Twin + 10° axis error | 0% | +106 N | +139 N | 2 |
+| Twin + 15° axis error | 0% | +173 N | +215 N | 7 |
 
 On a stiff arm even a 2° axis error makes the arm fight the joint. At 10° and 15° the twin also places
 some handles off the part, so the hand misses (2 and 7 of 10 tasks); the force figures come from the
@@ -72,7 +72,7 @@ tasks that still grasped.
 
 ObjectModel's twins average 0.18° of axis error at 1 mm tracking noise (main README benchmark; at most
 0.35° in these task runs), but 0.7° at 3 mm noise. That is inside the stiff arm's tolerance, though not
-by a wide margin: every task passes at 0.5°, 9 of 10 at 1°. Noisier captures need a more compliant controller.
+by a wide margin: every task passes at 0.5°, 8 of 10 at 1°. Noisier captures need a more compliant controller.
 
 On the public Apollo model (`objectmodel task-bench --robot apollo`), all 10 tasks are feasible.
 Its joints are compliant, so a wrong twin shows up as hand-path deviation rather than force:
@@ -87,7 +87,7 @@ Its joints are compliant, so a wrong twin shows up as hand-path deviation rather
 | Twin + 15° | 60% | 2 | +42 mm | +25 N |
 
 A finer sweep on the stiff arm (`docs/task_bench.md`) puts the threshold near 1°: every degree of axis
-error costs about 8–10 N of extra grasp force, 10 of 10 tasks pass at +0.5°, 9 of 10 at +1° and 2 of 10 at +1.5°.
+error costs about 8–14 N of extra grasp force, 10 of 10 tasks pass at +0.5°, 8 of 10 at +1° and 3 of 10 at +1.5°.
 
 Takeaway: how accurate a twin must be depends on the controller. A stiff arm needs it within ~1°; a
 compliant one tolerates ~5° but pays in path error, which matters near obstacles. Force alone is not a
@@ -138,9 +138,11 @@ MUJOCO_GL=egl objectmodel task fridge --robot apollo --video fridge.mp4
   working forearm's overlap (up to 12 cm on Apollo) came from the starting pose, not the opening. The arm
   now starts in a ready pose in front of the part, and on Apollo nothing touches the object in any of the
   ten tasks (closest +9 mm), and with contacts on it opens all ten touching nothing. The same work found
-  the generic robot colliding with its own torso, which had inflated its grasp forces (fixed). Still open:
-  the generic arm's forearm overlaps the fridge doors and the laptop lid by about 1 cm, so with contacts
-  on it pushes them and those 3 tasks become infeasible. The grasp is still a constraint, not fingers.
+  the generic robot colliding with its own torso, which had inflated its grasp forces (fixed). The generic
+  arm's forearm still overlapped the fridge doors and the laptop lid by about 1 cm, so with contacts on
+  those 3 tasks were infeasible. A collision-avoidance term in the IK nullspace now keeps the arm's links
+  5 cm clear (Jᵀ of a push on each link's nearest point), and the generic arm opens all 10 with contacts
+  on, touching nothing. The grasp is still a constraint, not fingers.
 - **The control loop runs in Python.** The C++ core has the DLS solve, but FK and Jacobians still come from MuJoCo. Next: move the
   1 kHz loop into C++. Plans already export as ROS 2 messages (`objectmodel plan --ros2`); a node that
   serves them on request is the next step there.

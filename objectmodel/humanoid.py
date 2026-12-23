@@ -37,6 +37,9 @@ FORCE_MARGIN_N = 10.0  # a twin plan succeeds if it needs at most this much more
 OPEN_FRACTION = 0.85  # of the observed range
 
 READY_BACK = 0.0  # metres the ready point sits behind the pre-grasp point (more back-off made the lid grasp marginal)
+AVOID_MARGIN = 0.05  # metres: default for Robot.avoid_margin, how far the IK nullspace keeps the working arm's links
+# (hand excluded) from the object
+AVOID_GAIN = 40.0  # joint push per metre of intrusion, through J^T (see _avoid_term); 2 and 10 left the fridge doors touching
 READY_IK_ITERS = 60  # kinematic IK passes (3 steps each) to put the arm there before the simulation starts
 PHASES = (("reach", 1.6), ("approach", 1.0), ("open", 4.0), ("hold", 0.6))
 
@@ -330,8 +333,37 @@ class TaskResult:
                             meta=np.array(str({**meta, **self.summary()})))
 
 
-def _ik_step(mujoco, m, ik, d, q_ref, arm, arm_q, arm_v, site, target, default, iters: int = 3, lam: float = 0.03):
-    """Damped least-squares IK on the reference configuration (not the lagging measured one)."""
+def _avoid_term(mujoco, m, ik, avoid, arm_v, margin: float = None, gain: float = None) -> np.ndarray:
+    """Joint motion that pushes the arm's links away from the object, for the IK nullspace.
+
+    For every (robot geom, object geom) pair closer than `margin` on the reference pose, the robot's
+    nearest point is pushed along the separating direction, harder the deeper it is inside the margin,
+    and the push is mapped to the arm's joints through that point's Jacobian (J^T f, a virtual spring)."""
+    margin = AVOID_MARGIN if margin is None else margin
+    gain = AVOID_GAIN if gain is None else gain
+    out = np.zeros(len(arm_v))
+    fromto = np.zeros(6)
+    jacp = np.zeros((3, m.nv))
+    for gr, go in avoid:
+        dist = mujoco.mj_geomDistance(m, ik, gr, go, margin, fromto)
+        if dist >= margin:
+            continue
+        v = fromto[0:3] - fromto[3:6]  # object point -> robot point
+        n = np.linalg.norm(v)
+        if n < 1e-9:
+            continue
+        v = v / n if dist >= 0 else -v / n  # inside the object the closest points swap sides
+        mujoco.mj_jac(m, ik, jacp, None, fromto[0:3], m.geom_bodyid[gr])
+        out += jacp[:, arm_v].T @ (gain * (margin - dist) * v)
+    return out
+
+
+def _ik_step(mujoco, m, ik, d, q_ref, arm, arm_q, arm_v, site, target, default, iters: int = 3, lam: float = 0.03,
+             avoid=None, margin: float | None = None):
+    """Damped least-squares IK on the reference configuration (not the lagging measured one).
+
+    The hand position is the primary task. In the nullspace (the arm has 7 joints for a 3-D target) it
+    drifts toward the default posture and, given `avoid` pairs, keeps its links clear of the object."""
     jacp = np.zeros((3, m.nv))
     lo, hi = m.jnt_range[arm, 0], m.jnt_range[arm, 1]
     for _ in range(iters):
@@ -345,7 +377,10 @@ def _ik_step(mujoco, m, ik, d, q_ref, arm, arm_q, arm_v, site, target, default, 
         mujoco.mj_jacSite(m, ik, jacp, None, site)
         J = jacp[:, arm_v]
         dq = J.T @ np.linalg.solve(J @ J.T + lam ** 2 * np.eye(3), err)
-        dq += 0.05 * (np.eye(len(arm_v)) - np.linalg.pinv(J) @ J) @ (default - q_ref)
+        secondary = 0.05 * (default - q_ref)
+        if avoid:
+            secondary = secondary + _avoid_term(mujoco, m, ik, avoid, arm_v, margin)
+        dq += (np.eye(len(arm_v)) - np.linalg.pinv(J) @ J) @ secondary
         q_ref = np.clip(q_ref + np.clip(dq, -0.08, 0.08), lo, hi)
     return q_ref
 
@@ -457,7 +492,8 @@ def _smooth(s: float) -> float:
 def execute(world_mjcf: str, world_child: str, world_joint: str, world_q: tuple[float, float],
             twin: ArticulatedModel, twin_joint: Joint, robot=None, lift: float = 0.0,
             render: bool = False, fps: int = 30, size=(960, 540), log: bool = False,
-            handle_shift: np.ndarray | None = None, ready_start: bool = True, contacts: bool = False) -> TaskResult:
+            handle_shift: np.ndarray | None = None, ready_start: bool = True, contacts: bool = False,
+            avoid: bool = True) -> TaskResult:
     """Plan with the twin, act in the world.
 
     world_q is (closed, open) for the world's own joint, which may use the opposite sign convention
@@ -468,6 +504,8 @@ def execute(world_mjcf: str, world_child: str, world_joint: str, world_q: tuple[
     contacts=True makes the object solid to the robot: any robot collision geom that meets it is pushed
     back, and the force is reported as peak_contact_n. The holding hand still passes through the object:
     the grasp is a constraint, not finger contact, and the palm model is wider than a real grip on a handle.
+    avoid=True (default) keeps the working arm's links robot.avoid_margin clear of the object in the IK nullspace
+    (off for robots whose margin is 0); avoid=False is the IK before that term, kept for comparison.
     """
     import re
 
@@ -541,6 +579,12 @@ def execute(world_mjcf: str, world_child: str, world_joint: str, world_q: tuple[
         raise ValueError("scene is missing: " + ", ".join(missing))
     q_ref = d.qpos[arm_q].copy()
     pairs = _clearance_pairs(mujoco, m, root, site, child, robot)
+    chain, b = set(), m.site_bodyid[site]
+    while b > 0:
+        chain.add(b)
+        b = m.body_parentid[b]
+    margin = getattr(robot, "avoid_margin", AVOID_MARGIN)
+    avoid_pairs = [(gr, go) for gr, go in pairs if m.geom_bodyid[gr] in chain] if avoid and margin > 0 else None
     robot_geoms, object_geoms = _set_contacts(mujoco, m, root, site, child, robot, contacts)
     contact_peak, contact_body, f6 = 0.0, -1, np.zeros(6)
     clearance, clear_body, clr_now = float("inf"), -1, CLEARANCE_MAX
@@ -552,7 +596,7 @@ def execute(world_mjcf: str, world_child: str, world_joint: str, world_q: tuple[
         # standing this close, the default pose has the forearm inside the cabinet before the task begins
         ready = pre + aff.normal * READY_BACK
         for _ in range(READY_IK_ITERS):
-            q_ref = _ik_step(mujoco, m, ik, d, q_ref, arm, arm_q, arm_v, site, ready, default)
+            q_ref = _ik_step(mujoco, m, ik, d, q_ref, arm, arm_q, arm_v, site, ready, default, avoid=avoid_pairs, margin=margin)
         d.qpos[arm_q] = q_ref
         d.ctrl[arm_acts] = q_ref
         mujoco.mj_forward(m, d)
@@ -611,7 +655,7 @@ def execute(world_mjcf: str, world_child: str, world_joint: str, world_q: tuple[
                 i_corr = np.clip(i_corr + robot.reach_ki * (target - d.site_xpos[site]), -REACH_I_MAX, REACH_I_MAX)
             else:
                 i_corr *= 0.98
-            q_ref = _ik_step(mujoco, m, ik, d, q_ref, arm, arm_q, arm_v, site, target + i_corr, default)
+            q_ref = _ik_step(mujoco, m, ik, d, q_ref, arm, arm_q, arm_v, site, target + i_corr, default, avoid=avoid_pairs, margin=margin)
             err = target - d.site_xpos[site]
             d.ctrl[arm_acts] = q_ref
             if rec is not None:

@@ -36,12 +36,13 @@ class Row:
 
 
 def sweep(objects=DEFAULT_OBJECTS, errors=DEFAULT_ERRORS, robot: str = "generic", seed: int = 0,
-          contacts: bool = False) -> list[Row]:
+          contacts: bool = False, avoid: bool = True) -> list[Row]:
     rows: list[Row] = []
     for obj in objects:
         oracles: dict[str, object] = {}
         for err in errors:
-            for c in run_task(obj, seed=seed, perturb_deg=err, robot=robot, oracle=not oracles, contacts=contacts):
+            for c in run_task(obj, seed=seed, perturb_deg=err, robot=robot, oracle=not oracles, contacts=contacts,
+                              avoid=avoid):
                 if c.oracle is not None:
                     oracles[c.joint] = c.oracle
                 o = oracles.get(c.joint)

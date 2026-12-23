@@ -1,6 +1,6 @@
 # Robot–object clearance
 
-The task world turns robot–object contacts off, so nothing physically stops an arm from passing through
+By default the task world turns robot–object contacts off, so nothing physically stops an arm from passing through
 the object. To make that visible, every run samples (at 20 Hz) the signed distance between the robot's
 collision geometry and the object's, with MuJoCo's `mj_geomDistance`. The hand that holds the handle is
 excluded, since it touches the part by design (generic: the hand body; Apollo: the palm and the wrist yaw
@@ -47,9 +47,35 @@ What this found and what changed:
   collides with it (the hand passes through, since the grasp is a constraint, not fingers), and the run
   reports the peak robot–object contact force. **Apollo touches nothing in any of the ten tasks** (0 N)
   and its whole axis-error sweep is the same as with contacts off (`docs/task_bench_apollo_contacts.md`).
-  The generic arm's forearm overlaps the fridge doors and the laptop lid by 10–12 mm, so with contacts on
-  it pushes them (up to about 900 N on a fridge door) and those 3 tasks become infeasible; the other 7 are
-  unchanged (`docs/task_bench_contacts.md`).
+  Before Dec 23 the generic arm's forearm overlapped the fridge doors and the laptop lid by 10–12 mm, so
+  with contacts on it pushed them (up to about 900 N on a fridge door) and those 3 tasks were infeasible.
+- **Fix (Dec 23): collision avoidance in the IK nullspace.** The hand target is 3-D and the arm has 7
+  joints, so 4 are free. Each IK pass now measures, on the reference pose, the distance from every link of
+  the working arm (hand excluded) to every object geom with `mj_geomDistance`. Within 5 cm
+  (`Robot.avoid_margin`) it pushes the link's nearest point straight out, harder the deeper it is, and maps
+  that push to the joints through the point's Jacobian (Jᵀf). The push goes through the hand task's
+  nullspace, alongside the existing pull toward the default posture, so it cannot move the hand. With it,
+  the generic arm opens **all 10 tasks with contacts on, touching nothing**, and its sweep with contacts on
+  is identical to the one with contacts off (`docs/task_bench_contacts.md`). The cost: the arm now holds a
+  less relaxed posture on doors, so their true-joint grasp force rises from 2–6 N to 4–14 N. Gains of 2 and
+  10 left the fridge doors touching (−6 mm at 10); 40 clears them (+7 mm). `--no-avoid` (or
+  `execute(..., avoid=False)`) turns the term off for comparison.
+
+  | generic arm, measured twin | avoidance off | avoidance on (default) |
+  |---|---|---|
+  | kitchen_cabinet / door | +7 mm | **+18 mm** |
+  | kitchen_cabinet / drawer | +30 mm | +30 mm |
+  | fridge / right_door | -11 mm (r_forearm) | **+8 mm** |
+  | fridge / left_door | -12 mm (l_forearm) | **+7 mm** |
+  | dresser / door | +0 mm | **+7 mm** |
+  | dresser / drawers 0–2 | +40 to +41 mm | +40 to +41 mm |
+  | drawer_cabinet / drawer | +73 mm | +73 mm |
+  | laptop / lid | -10 mm (r_forearm) | **+30 mm** |
+
+  **On Apollo the term is off** (`avoid_margin = 0`). Apollo's arm already clears every object (+9 to +47 mm),
+  so the term only changed its posture. That lowered the true-joint force on the fridge doors (45 to 38 N)
+  but raised the +5° twin's, putting both fridge doors at +5° past the 10 N margin (80% at +5° instead of
+  100%). Apollo's benchmarks are unchanged.
 - **Tried before the cause was found, and reverted:**
   - *A soft forearm-direction task in the IK.* Two extra DLS rows (weight 0.5) steered the forearm's
     horizontal direction into the part's face. The doors still overlapped by 47–58 mm, and the cabinet door

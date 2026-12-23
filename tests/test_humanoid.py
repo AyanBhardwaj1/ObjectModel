@@ -278,8 +278,57 @@ def test_contacts_make_the_object_solid_to_the_robot():
 def test_contact_force_is_reported_when_the_arm_pushes_the_object():
     (free,) = run_task("drawer_cabinet", oracle=False, contacts=True)
     assert free.result.contacts and free.result.success and free.result.peak_contact_n == 0.0
-    (lid,) = run_task("laptop", oracle=False, contacts=True)  # the forearm overlaps the lid by a few mm
+    # without the avoidance term in the IK, the forearm overlaps the lid by a few mm and pushes on it
+    (lid,) = run_task("laptop", oracle=False, contacts=True, avoid=False)
     assert lid.result.peak_contact_n > 20 and lid.result.contact_body.endswith("forearm")
+
+
+def test_avoidance_keeps_the_forearm_off_the_laptop_lid():
+    (lid,) = run_task("laptop", oracle=False, contacts=True)
+    assert lid.result.success and lid.result.peak_contact_n == 0.0 and lid.result.min_clearance_mm > 0
+
+
+def test_generic_arm_opens_both_fridge_doors_with_contacts_on():
+    # these two were infeasible with contacts on: the working forearm pushed the swinging door (~900 N)
+    cases = run_task("fridge", contacts=True)
+    assert len(cases) == 2
+    for c in cases:
+        assert c.oracle.success and c.result.success, c.joint
+        assert c.oracle.peak_contact_n == 0.0 and c.result.peak_contact_n == 0.0
+        assert c.result.min_clearance_mm > 0
+
+
+def test_avoid_term_pushes_the_arm_away_from_a_close_geom():
+    import mujoco
+    from objectmodel.export import to_mjcf
+    from objectmodel.humanoid import AVOID_MARGIN, _avoid_term
+
+    truth, j = _door()
+    robot = get_robot("generic")
+    m = mujoco.MjModel.from_xml_string(robot.compose(to_mjcf(truth), np.array([0.0, -1.0, 0.5]), 0.0, j.child, "l"))
+    d = mujoco.MjData(m)
+    names = robot.ik_joints("l")
+    arm_v = [m.jnt_dofadr[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, n)] for n in names]
+    fore = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, "l_forearm")
+    gr = next(g for g in range(m.ngeom) if m.geom_bodyid[g] == fore and m.geom_type[g] == mujoco.mjtGeom.mjGEOM_CAPSULE)
+    part = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, j.child)
+    mujoco.mj_kinematics(m, d)
+    mujoco.mj_comPos(m, d)  # the point Jacobian needs it, as in _ik_step
+    far = [g for g in range(m.ngeom) if m.geom_bodyid[g] == part]
+    assert far
+    assert not _avoid_term(mujoco, m, d, [(gr, g) for g in far], arm_v, margin=1e-3).any()  # nothing in range
+    # a part just inside the margin: a small step along the push moves the forearm away from it
+    spec_d = mujoco.mj_geomDistance
+    fromto = np.zeros(6)
+    pairs = [(gr, g) for g in far]
+    dist0 = min(spec_d(m, d, a, b, 10.0, fromto) for a, b in pairs)
+    push = _avoid_term(mujoco, m, d, pairs, arm_v, margin=dist0 + 0.02)
+    assert np.linalg.norm(push) > 0
+    qadr = [m.jnt_qposadr[mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, n)] for n in names]
+    d.qpos[qadr] += 0.02 * push / np.linalg.norm(push)
+    mujoco.mj_kinematics(m, d)
+    assert min(spec_d(m, d, a, b, 10.0, fromto) for a, b in pairs) > dist0
+    assert AVOID_MARGIN > 0
 
 
 @pytest.mark.skipif(menagerie_path() is None, reason="MuJoCo Menagerie (Apollo model) not installed")

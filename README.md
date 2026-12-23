@@ -180,15 +180,17 @@ MUJOCO_GL=egl objectmodel task fridge --robot apollo --video fridge.mp4
 | Twin used for planning (generic arm, 10 tasks) | Succeed | Median extra grasp force | Grasp missed |
 |---|---|---|---|
 | Measured twin | 100% | +0 N | 0 |
-| + 1° axis error | 90% | +8 N | 0 |
-| + 2° | 0% | +20 N | 0 |
-| + 5° | 0% | +52 N | 0 |
+| + 1° axis error | 80% | +8 N | 0 |
+| + 2° | 10% | +20 N | 0 |
+| + 5° | 0% | +53 N | 0 |
 | + 10° | 0% | +106 N | 2 |
 
 A task is *feasible* when the plan with the true joint grasps, reaches at least 90% of the planned
 opening and peaks at 120 N or less. A twin *succeeds* when it does the same within 10 N of that plan. With `--contacts` the object is solid
-to the robot; the generic arm's forearm then pushes on both fridge doors and the laptop lid, so those 3
-become infeasible (`docs/task_bench_contacts.md`). Apollo touches nothing in any task.
+to the robot. Both robots then open all 10 tasks touching nothing, with the same results as contacts off
+(`docs/task_bench_contacts.md`, `docs/task_bench_apollo_contacts.md`). On the generic arm that needs the
+IK's collision-avoidance term, which keeps the arm's links 5 cm clear of the object in the nullspace of
+the hand task (`docs/clearance.md`).
 
 On the compliant Apollo model all 10 tasks are feasible. It tolerates more error, and shows it as
 hand-path deviation rather than force: 100% success up to +5°, then 80% at +10° (2 handles missed,
@@ -198,17 +200,19 @@ How it works:
 - **Affordance:** handle, pull or swing, closed end, handle path.
 - **Stance:** square to the face for pulls; a grid search over the arc for swings.
 - **Inverse kinematics:** damped least-squares IK on the reference pose, with servos tracking it. On
-  Apollo this covers torso yaw/pitch plus the 7-DoF arm.
+  Apollo this covers torso yaw/pitch plus the 7-DoF arm. In the nullspace of the hand task, the arm drifts
+  toward its default posture and, on the generic arm, keeps its links 5 cm clear of the object.
 - **Grasp and execution:** a `connect`-constraint grasp at contact, after which the hand follows the
   twin-predicted path of the point it actually holds.
 
 Limits:
 - No finger closure.
 - The pelvis is held fixed, with no squatting; low furniture sits on a stand for the standing robot.
-- No robot-object contact during the task; clearance is measured instead (`docs/clearance.md`). The arm
-  starts in a ready pose in front of the part, and on Apollo nothing touches the object in any of the ten
-  tasks (closest +9 mm), with contacts on or off (`--contacts`). The generic arm's forearm still overlaps the
-  fridge doors and the laptop lid by 10–12 mm, which with contacts on means pushing on them.
+- Robot-object contacts are off by default; clearance is measured instead (`docs/clearance.md`). The arm
+  starts in a ready pose in front of the part, and neither robot touches the object in any of the ten
+  tasks (closest +7 mm), with contacts on or off (`--contacts`). On the generic arm that relies on the IK's
+  collision-avoidance term; without it (`--no-avoid`) the forearm overlaps the fridge doors and the laptop
+  lid by 10–12 mm.
 
 Details and role mapping: [`docs/APPTRONIK.md`](docs/APPTRONIK.md).
 ObjectModel is an independent project, not affiliated with Apptronik.

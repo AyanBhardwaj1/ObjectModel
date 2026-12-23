@@ -108,7 +108,7 @@ def cmd_task(args) -> int:
         return 2
     cases = run_task(args.object, seed=args.seed, noise_mm=args.noise, perturb_deg=args.perturb,
                      joints=args.joint or None, robot=args.robot, render=bool(args.video), log=bool(args.demo),
-                     contacts=args.contacts)
+                     contacts=args.contacts, avoid=not args.no_avoid)
     if not cases:
         print("no openable first-level joints found", file=sys.stderr)
         return 1
@@ -194,7 +194,8 @@ def _plan_ros2(args) -> int:
 def cmd_task_bench(args) -> int:
     from .task_bench import by_kind_table, summary_table, sweep, to_json
 
-    rows = sweep(errors=tuple(float(e) for e in args.errors), robot=args.robot, contacts=args.contacts)
+    rows = sweep(errors=tuple(float(e) for e in args.errors), robot=args.robot, contacts=args.contacts,
+                 avoid=not args.no_avoid)
     text = "## Twin accuracy vs humanoid effort\n\n" + summary_table(rows) + "\n\n" + by_kind_table(rows) + "\n"
     print(text)
     if args.out:
@@ -268,6 +269,7 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("--video", help="write an MP4 of the run (needs MUJOCO_GL=egl or osmesa)")
     t.add_argument("--demo", help="write the run as a demonstration .npz (joint refs, hand path, object state, grasp force)")
     t.add_argument("--contacts", action="store_true", help="make the object solid to the robot (the holding hand still passes through)")
+    t.add_argument("--no-avoid", action="store_true", help="turn off the IK term that keeps the arm clear of the object (for comparison)")
     t.set_defaults(fn=cmd_task)
 
     pl = sub.add_parser("plan", help="export the twin-based task plan (handle, approach, stance, path) as JSON")
@@ -288,6 +290,7 @@ def build_parser() -> argparse.ArgumentParser:
     tb.add_argument("--robot", default="generic", choices=["generic", "apollo"])
     tb.add_argument("--out")
     tb.add_argument("--contacts", action="store_true", help="make the object solid to the robot")
+    tb.add_argument("--no-avoid", action="store_true", help="turn off the IK term that keeps the arm clear of the object")
     tb.set_defaults(fn=cmd_task_bench)
 
     b = sub.add_parser("bench", help="run the synthetic benchmark")

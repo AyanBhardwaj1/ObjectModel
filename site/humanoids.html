@@ -10,7 +10,7 @@
         <p class="rise" style="--i:1">A humanoid gets only the measured twin: where the handle is, which way the part moves and how far. It plans its stance and reach from that, then opens the object in a separate MuJoCo world built from the object's ground truth. If the twin were wrong, the arm would be fighting the hinge, and the grasp force would show it.</p>
         <ul class="pivot-list rise" style="--i:2">
           <li>Measured twin: every feasible door, drawer and lid opens within 6&nbsp;N of the force a plan with the true joint needs.</li>
-          <li>Stiff generic arm: a 2° axis error already makes every task fight the joint.</li>
+          <li>Stiff generic arm: a 2° axis error already makes 9 of 10 tasks fight the joint.</li>
           <li>Compliant Apollo model: tolerates 5°, then starts to miss handles and drift off the path.</li>
         </ul>
       </div>
@@ -26,7 +26,7 @@
       <div class="hum-acc-text">
         <h2 id="acc-title">How accurate is accurate enough?</h2>
         <p>Every first-level door, drawer and lid on five objects. Each row plans from ObjectModel's twin, plus a deliberate axis error, and is judged against the same task planned with the true joint. A stiff arm shows a bad twin as extra grasp force; Apollo's compliant arm absorbs it and shows it as hand-path deviation instead.</p>
-        <p>On the stiff arm every degree of axis error costs about 8–10&nbsp;N of extra grasp force: all 10 tasks pass at 0.5°, 9 of 10 at 1°, none at 2°. ObjectModel's twins average 0.18° of axis error at 1&nbsp;mm tracking noise. At 10° and above, some handles land off the part and the hand misses; the force figures come from the tasks that still grasp.</p>
+        <p>On the stiff arm every degree of axis error costs about 8–14&nbsp;N of extra grasp force: all 10 tasks pass at 0.5°, 8 of 10 at 1°, 1 of 10 at 2°. ObjectModel's twins average 0.18° of axis error at 1&nbsp;mm tracking noise. At 10° and above, some handles land off the part and the hand misses; the force figures come from the tasks that still grasp.</p>
       </div>
       <div class="table-wrap stack-table">
         <table>
@@ -34,11 +34,11 @@
           <thead><tr><th scope="col">Twin</th><th scope="col" class="n">Stiff arm</th><th scope="col" class="n">Extra force</th><th scope="col" class="n">Apollo</th><th scope="col" class="n">Extra path</th></tr></thead>
           <tbody>
             <tr><td data-label="Twin">Measured twin</td><td class="n pass" data-label="Stiff arm">100%</td><td class="n" data-label="Extra force">0&nbsp;N</td><td class="n pass" data-label="Apollo">100%</td><td class="n" data-label="Extra path">0&nbsp;mm</td></tr>
-            <tr><td data-label="Twin">Twin + 1°</td><td class="n" data-label="Stiff arm">90%</td><td class="n" data-label="Extra force">8&nbsp;N</td><td class="n pass" data-label="Apollo">100%</td><td class="n" data-label="Extra path">0&nbsp;mm</td></tr>
-            <tr><td data-label="Twin">Twin + 2°</td><td class="n" data-label="Stiff arm">0%</td><td class="n" data-label="Extra force">20&nbsp;N</td><td class="n pass" data-label="Apollo">100%</td><td class="n" data-label="Extra path">−1&nbsp;mm</td></tr>
-            <tr><td data-label="Twin">Twin + 5°</td><td class="n" data-label="Stiff arm">0%</td><td class="n" data-label="Extra force">52&nbsp;N</td><td class="n pass" data-label="Apollo">100%</td><td class="n" data-label="Extra path">4&nbsp;mm</td></tr>
+            <tr><td data-label="Twin">Twin + 1°</td><td class="n" data-label="Stiff arm">80%</td><td class="n" data-label="Extra force">8&nbsp;N</td><td class="n pass" data-label="Apollo">100%</td><td class="n" data-label="Extra path">0&nbsp;mm</td></tr>
+            <tr><td data-label="Twin">Twin + 2°</td><td class="n" data-label="Stiff arm">10%</td><td class="n" data-label="Extra force">20&nbsp;N</td><td class="n pass" data-label="Apollo">100%</td><td class="n" data-label="Extra path">−1&nbsp;mm</td></tr>
+            <tr><td data-label="Twin">Twin + 5°</td><td class="n" data-label="Stiff arm">0%</td><td class="n" data-label="Extra force">53&nbsp;N</td><td class="n pass" data-label="Apollo">100%</td><td class="n" data-label="Extra path">4&nbsp;mm</td></tr>
             <tr><td data-label="Twin">Twin + 10°</td><td class="n" data-label="Stiff arm">0%</td><td class="n" data-label="Extra force">106&nbsp;N</td><td class="n" data-label="Apollo">80%</td><td class="n" data-label="Extra path">22&nbsp;mm</td></tr>
-            <tr><td data-label="Twin">Twin + 15°</td><td class="n" data-label="Stiff arm">0%</td><td class="n" data-label="Extra force">174&nbsp;N</td><td class="n" data-label="Apollo">60%</td><td class="n" data-label="Extra path">42&nbsp;mm</td></tr>
+            <tr><td data-label="Twin">Twin + 15°</td><td class="n" data-label="Stiff arm">0%</td><td class="n" data-label="Extra force">173&nbsp;N</td><td class="n" data-label="Apollo">60%</td><td class="n" data-label="Extra path">42&nbsp;mm</td></tr>
           </tbody>
         </table>
       </div>
@@ -93,7 +93,7 @@ objectmodel plan kitchen_cabinet --out plan.json <span class="c"># the plan as J
 bash scripts/fetch_menagerie.sh                  <span class="c"># public Apollo model, Apache-2.0</span>
 MUJOCO_GL=egl objectmodel task fridge --robot apollo --video fridge.mp4</code></pre>
       </div>
-      <p class="small muted">The Apollo model is Google DeepMind's MuJoCo Menagerie <code translate="no">apptronik_apollo</code>, released under Apache-2.0. ObjectModel is an independent project and is not affiliated with or endorsed by Apptronik. Limits: the grasp is a contact constraint rather than finger closure, the pelvis is held at its standing pose, and robot–object contacts are off. The run measures clearance instead. The arm starts in a ready pose in front of the part, and Apollo keeps clear of the object in all ten tasks (closest 9&nbsp;mm); it opens all ten with robot–object contacts on, too. The generic arm's forearm still overlaps the fridge doors and the laptop lid by about 1&nbsp;cm.</p>
+      <p class="small muted">The Apollo model is Google DeepMind's MuJoCo Menagerie <code translate="no">apptronik_apollo</code>, released under Apache-2.0. ObjectModel is an independent project and is not affiliated with or endorsed by Apptronik. Limits: the grasp is a contact constraint rather than finger closure, the pelvis is held at its standing pose, and robot–object contacts are off. The run measures clearance instead. The arm starts in a ready pose in front of the part, and Apollo keeps clear of the object in all ten tasks (closest 9&nbsp;mm); it opens all ten with robot–object contacts on, too. The generic arm's IK keeps its links 5&nbsp;cm clear of the object in the nullspace of the hand task, so it also opens all ten with contacts on, touching nothing.</p>
     </div>
   </section>
 </main>
