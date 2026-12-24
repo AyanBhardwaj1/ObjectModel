@@ -17,6 +17,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from .geometry import axis_angle_to_matrix, matrix_to_quat_wxyz
+from .humanoid import AVOID_MARGIN
 
 MENAGERIE_ENV = "OBJECTMODEL_MENAGERIE"
 DEFAULT_MENAGERIE = os.path.expanduser("~/.cache/objectmodel/mujoco_menagerie")
@@ -53,6 +54,7 @@ class Robot:
     comfort_reach = 0.45
     body_clearance = 0.15  # closest the shoulder may stand to the handle, horizontally
     collision_group: int | None = None  # geom group holding collision shapes (None: every robot geom)
+    avoid_margin = AVOID_MARGIN  # metres the IK keeps the working arm from the object (0 turns the term off)
     hand_links = 1  # links from the grip site upward that count as the hand (excluded from clearance)
 
     def ik_joints(self, side: str) -> list[str]:
@@ -154,6 +156,9 @@ class ApolloHumanoid(Robot):
     shoulder_z = 1.367
     comfort_reach = 0.52
     body_clearance = 0.34  # Apollo's chest and arms need room in front of the face
+    # off: Apollo's arm already clears every object (+9 to +47 mm), and the term only moved its posture,
+    # which put 2 of the 10 tasks at +5° axis error past the force margin (docs/clearance.md)
+    avoid_margin = 0.0
 
     def __init__(self, xml_path: str | None = None):
         self.xml_path = xml_path or menagerie_path()

@@ -114,6 +114,139 @@ def dls_step(J: np.ndarray, err: np.ndarray, lam: float) -> np.ndarray:
     return dq
 
 
+# --------------------------------------------------------------------------- IK against MuJoCo (cpp/ik_mujoco.cpp)
+
+_MJ_CANDIDATES = [
+    os.environ.get("OBJECTMODEL_NATIVE_MJ", ""),
+    os.path.join(_HERE, "..", "cpp", "build", "libobjectmodel_mj.so"),
+    os.path.join(_HERE, "..", "cpp", "build", "libobjectmodel_mj.dylib"),
+]
+_I = ctypes.POINTER(ctypes.c_int)
+_mj = None
+_IK_ARGS = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, _P, ctypes.c_int, _I, _I, _I, ctypes.c_int, _P, _P,
+            ctypes.c_int, ctypes.c_double, ctypes.c_double, ctypes.c_double, _I, ctypes.c_int, ctypes.c_double,
+            ctypes.c_double]
+
+
+def _load_mj():
+    """The MuJoCo-linked IK library, only if it was built against the libmujoco this process uses."""
+    global _mj
+    if _mj is not None:
+        return _mj or None
+    _mj = False
+    import mujoco
+
+    for path in _MJ_CANDIDATES:
+        if path and os.path.exists(path):
+            lib = ctypes.CDLL(os.path.abspath(path))
+            lib.om_mj_version.restype = ctypes.c_int
+            if lib.om_mj_version() != mujoco.mj_version():
+                return None  # built against another MuJoCo: its structs may not match
+            lib.om_ik_step.argtypes = _IK_ARGS
+            lib.om_ik_step.restype = ctypes.c_int
+            lib.om_bench_ik_step.argtypes = _IK_ARGS + [ctypes.c_int]
+            lib.om_bench_ik_step.restype = ctypes.c_double
+            _mj = lib
+            return lib
+    return None
+
+
+def ik_available() -> bool:
+    return _load_mj() is not None
+
+
+class IKStep:
+    """humanoid._ik_step in C++, for one arm of one model: build it once, call it every control step.
+
+    The index arrays are converted once here, so a call costs one ctypes crossing."""
+
+    def __init__(self, m, arm, arm_q, arm_v, site: int, avoid=None, margin: float = 0.0, gain: float = 0.0,
+                 lam: float = 0.03, posture_gain: float = 0.05, step_max: float = 0.08):
+        self.lib = _load_mj()
+        if self.lib is None:
+            raise RuntimeError("native IK not built: cmake -S cpp -B cpp/build && cmake --build cpp/build "
+                               "(needs the mujoco Python package)")
+        ints = lambda v: np.ascontiguousarray(np.asarray(v, dtype=np.int32).ravel())
+        self.m = m
+        self.n = len(arm)
+        self.jnt, self.qadr, self.dof = ints(arm), ints(arm_q), ints(arm_v)
+        self.pairs = ints(avoid) if avoid else None
+        self.npairs = len(avoid) if avoid else 0
+        self.site, self.margin, self.gain = int(site), float(margin), float(gain)
+        self.lam, self.posture_gain, self.step_max = float(lam), float(posture_gain), float(step_max)
+
+    def _args(self, ik, d, q, target, default, iters):
+        ip = lambda a: a.ctypes.data_as(_I)
+        return (self.m._address, ik._address, d._address, _ptr(q), self.n, ip(self.qadr), ip(self.dof), ip(self.jnt),
+                self.site, _ptr(target), _ptr(default), int(iters), self.lam, self.posture_gain, self.step_max,
+                ip(self.pairs) if self.pairs is not None else None, self.npairs, self.margin, self.gain)
+
+    def __call__(self, ik, d, q_ref, target, default, iters: int = 3) -> np.ndarray:
+        q = np.array(q_ref, dtype=float)  # a copy, as the Python version returns a new array
+        t = np.ascontiguousarray(target, dtype=float)
+        dflt = np.ascontiguousarray(default, dtype=float)
+        if q.shape != (self.n,) or t.shape != (3,) or dflt.shape != (self.n,):
+            raise ValueError("q_ref and default need one value per arm joint, target 3")
+        if self.lib.om_ik_step(*self._args(ik, d, q, t, dflt, iters)) < 0:
+            raise ValueError("native IK rejected the arguments")
+        return q
+
+    def bench(self, ik, d, q_ref, target, default, iters: int = 3, reps: int = 2000) -> float:
+        """Mean µs per IK step timed inside C++ (no Python in the loop)."""
+        q = np.ascontiguousarray(q_ref, dtype=float)
+        return self.lib.om_bench_ik_step(*self._args(ik, d, q, np.ascontiguousarray(target, float),
+                                                     np.ascontiguousarray(default, float), iters), int(reps))
+
+
+def _bench_ik() -> None:
+    """The humanoid IK step: Python/NumPy against C++, on a real task state (the generic arm on a door)."""
+    import mujoco
+
+    from . import humanoid as h
+    from .export import to_mjcf
+    from .robots import get_robot
+    from .synthetic import CATALOGUE, generate_tracks
+    from .tasks import ground_truth_model
+
+    obj = CATALOGUE["fridge"]()
+    truth = ground_truth_model(obj, generate_tracks(obj, seed=0))
+    j = next(x for x in truth.joints if x.type == "revolute")
+    robot = get_robot("generic")
+    aff = h.affordance(truth, j)
+    _, side, _, base, yaw = h._plan_body(truth, j, aff, robot, np.zeros(3))
+    m = mujoco.MjModel.from_xml_string(robot.compose(to_mjcf(truth), base, yaw, j.child, side))
+    d, ik = mujoco.MjData(m), mujoco.MjData(m)
+    names = robot.ik_joints(side)
+    arm = [mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, n) for n in names]
+    arm_q, arm_v = [m.jnt_qposadr[a] for a in arm], [m.jnt_dofadr[a] for a in arm]
+    pose = robot.default_pose(side)
+    default = np.array([pose.get(n, 0.0) for n in names])
+    d.qpos[arm_q] = default
+    mujoco.mj_forward(m, d)
+    site = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_SITE, robot.grip_site(side))
+    root = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, robot.root_body)
+    part = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, j.child)
+    chain, b = set(), m.site_bodyid[site]
+    while b > 0:
+        chain.add(b)
+        b = m.body_parentid[b]
+    pairs = [(gr, go) for gr, go in h._clearance_pairs(mujoco, m, root, site, part, robot) if m.geom_bodyid[gr] in chain]
+    target = aff.handle + aff.normal * 0.12
+    q0 = default.copy()
+    for avoid in (None, pairs):
+        label = f"with avoidance ({len(pairs)} geom pairs)" if avoid else "posture only"
+        py = lambda: h._ik_step(mujoco, m, ik, d, q0, arm, arm_q, arm_v, site, target, default, avoid=avoid, margin=h.AVOID_MARGIN)
+        step = IKStep(m, arm, arm_q, arm_v, site, avoid, h.AVOID_MARGIN, h.AVOID_GAIN)
+        diff = float(np.abs(py() - step(ik, d, q0, target, default)).max())
+        t0 = time.perf_counter()
+        for _ in range(200):
+            py()
+        t_py = (time.perf_counter() - t0) / 200 * 1e6
+        t_cc = step.bench(ik, d, q0, target, default, reps=5000)
+        print(f"IK step, 3 passes, {label}: max joint diff {diff:.1e} rad   Python {t_py:7.1f} µs   "
+              f"C++ {t_cc:6.1f} µs   x{t_py / t_cc:.0f}")
+
+
 def _bench() -> None:
     from . import synthetic as s
     from .joints import _fit_revolute, relative_motions
@@ -157,3 +290,7 @@ if __name__ == "__main__":
     if not available():
         raise SystemExit("native core not built: cmake -S cpp -B cpp/build && cmake --build cpp/build")
     _bench()
+    if ik_available():
+        _bench_ik()
+    else:
+        print("native IK (cpp/ik_mujoco.cpp) not built: it needs the mujoco Python package at build time")

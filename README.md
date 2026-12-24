@@ -172,21 +172,25 @@ objectmodel task kitchen_cabinet                  # generic humanoid opens the d
 objectmodel task kitchen_cabinet --perturb 10     # same plan from a twin with a 10° axis error
 objectmodel task-bench --out docs/task_bench.md   # sweep twin error across 10 tasks
 objectmodel plan kitchen_cabinet --out plan.json  # export the task plan (handle, stance, path) as JSON
+objectmodel plan kitchen_cabinet --ros2 --out plan_ros2.json  # the same as ROS 2 messages, with the arm trajectory
 bash scripts/fetch_menagerie.sh                   # public Apollo model (Google DeepMind, Apache-2.0)
 MUJOCO_GL=egl objectmodel task fridge --robot apollo --video fridge.mp4
 ```
 
-| Twin used for planning (generic arm, 7 feasible tasks) | Succeed | Median extra grasp force | Grasp missed |
+| Twin used for planning (generic arm, 10 tasks) | Succeed | Median extra grasp force | Grasp missed |
 |---|---|---|---|
 | Measured twin | 100% | +0 N | 0 |
-| + 1° axis error | 57% | +9 N | 0 |
-| + 2° | 0% | +19 N | 0 |
-| + 5° | 0% | +50 N | 0 |
-| + 10° | 0% | +79 N | 5 |
+| + 1° axis error | 80% | +8 N | 0 |
+| + 2° | 10% | +20 N | 0 |
+| + 5° | 0% | +53 N | 0 |
+| + 10° | 0% | +106 N | 2 |
 
 A task is *feasible* when the plan with the true joint grasps, reaches at least 90% of the planned
-opening and peaks at 120 N or less. A twin *succeeds* when it does the same within 10 N of that plan. Three wide doors are
-infeasible for the generic stiff arm (it cannot follow their arc closely enough) and are listed as such.
+opening and peaks at 120 N or less. A twin *succeeds* when it does the same within 10 N of that plan. With `--contacts` the object is solid
+to the robot. Both robots then open all 10 tasks touching nothing, with the same results as contacts off
+(`docs/task_bench_contacts.md`, `docs/task_bench_apollo_contacts.md`). On the generic arm that needs the
+IK's collision-avoidance term, which keeps the arm's links 5 cm clear of the object in the nullspace of
+the hand task (`docs/clearance.md`).
 
 On the compliant Apollo model all 10 tasks are feasible. It tolerates more error, and shows it as
 hand-path deviation rather than force: 100% success up to +5°, then 80% at +10° (2 handles missed,
@@ -196,15 +200,19 @@ How it works:
 - **Affordance:** handle, pull or swing, closed end, handle path.
 - **Stance:** square to the face for pulls; a grid search over the arc for swings.
 - **Inverse kinematics:** damped least-squares IK on the reference pose, with servos tracking it. On
-  Apollo this covers torso yaw/pitch plus the 7-DoF arm.
+  Apollo this covers torso yaw/pitch plus the 7-DoF arm. In the nullspace of the hand task, the arm drifts
+  toward its default posture and, on the generic arm, keeps its links 5 cm clear of the object.
 - **Grasp and execution:** a `connect`-constraint grasp at contact, after which the hand follows the
   twin-predicted path of the point it actually holds.
 
 Limits:
 - No finger closure.
 - The pelvis is held fixed, with no squatting; low furniture sits on a stand for the standing robot.
-- No robot-object contact during the task; clearance is measured instead (`docs/clearance.md`). The working
-  forearm still cuts into swinging doors (and on Apollo into drawer fronts), because the IK controls hand position only.
+- Robot-object contacts are off by default; clearance is measured instead (`docs/clearance.md`). The arm
+  starts in a ready pose in front of the part, and neither robot touches the object in any of the ten
+  tasks (closest +7 mm), with contacts on or off (`--contacts`). On the generic arm that relies on the IK's
+  collision-avoidance term; without it (`--no-avoid`) the forearm overlaps the fridge doors and the laptop
+  lid by 10–12 mm.
 
 Details and role mapping: [`docs/APPTRONIK.md`](docs/APPTRONIK.md).
 ObjectModel is an independent project, not affiliated with Apptronik.
@@ -221,7 +229,16 @@ python -m objectmodel.native    # parity with NumPy (~1e-16) and timing
 ```
 
 Revolute fitting over 240 frames runs about 30× faster than the (already vectorised) NumPy version, and one damped-least-squares solve (3×9
-Jacobian) takes 0.16 µs timed inside C++; the control loop itself still runs in Python. The Python package works without the C++ core; CI builds it and runs the parity tests.
+Jacobian) takes 0.16 µs timed inside C++. The Python package works without the C++ core; CI builds it and runs the parity tests.
+
+`cpp/ik_mujoco.cpp` is the whole humanoid IK step in C++: forward kinematics and Jacobians from MuJoCo's C
+API, the DLS solve, and the nullspace posture and collision-avoidance terms. It works on the same
+`mjModel`/`mjData` the Python bindings hold, so it is built against the headers and library in the
+installed `mujoco` wheel (and skipped if there is none). `objectmodel task ... --native-ik` (or
+`execute(..., native_ik=True)`) uses it. It matches the Python step to ~1e-16 rad, and whole tasks to
+six decimals. On a generic-arm fridge state, one 3-pass step takes 7 µs instead of 210 µs (posture
+only) and 22 µs instead of 383 µs with avoidance over 27 geom pairs. The rest of the loop (grasp logic,
+logging, `mj_step`) is still Python, so a whole `objectmodel task` run (including the twin reconstruction) is only 7–14% faster.
 
 ## Website and hosted API
 
@@ -240,10 +257,26 @@ Pages: `/` (landing, live replay), `/playground` (run a reconstruction, upload t
 `/gallery` (all demo objects), `/docs`, and a 404. The site self-hosts three.js, needs no build step, and
 honours dark mode and reduced motion.
 
+### ROS 2 messages
+
+`objectmodel plan <object> --ros2` writes each task as ROS 2 messages, as JSON dicts with the same field
+names and nesting as the `.msg` definitions. JSON is valid YAML, so a message can go straight to `ros2 topic pub`.
+
+- `base_pose` (`geometry_msgs/msg/PoseStamped`): where the robot stands, facing the part.
+- `handle_path` (`nav_msgs/msg/Path`): the handle from closed to open, in the object frame.
+- `joint_trajectory` (`trajectory_msgs/msg/JointTrajectory`): the arm reference the controller sends its
+  position servos, at `--rate` points per second (default 20). Joint names are the robot's own, so on Apollo
+  they are the Menagerie joints `torso_yaw`, `torso_pitch` and the 7 arm joints.
+
+The trajectory comes from a *rehearsal*: the same controller run against the twin's own simulation. It
+never uses the ground truth, so it is what you could send a robot before it touches the object. Each task
+records whether its rehearsal opened the part. `scripts/ros2_publish.py` publishes a trajectory with rclpy.
+The package itself does not need ROS 2.
+
 ## Development
 
 ```bash
-python -m pytest -q        # 142 tests (the Apollo test needs the model, the 6 C++ parity tests need the built core): math, estimation accuracy, export, validation, agent, video, MCP
+python -m pytest -q        # 160 tests (the Apollo tests need the model, the 6 C++ parity tests need the built core): math, estimation accuracy, export, validation, agent, video, MCP
 ```
 
 The research behind the design is in [`reports/`](reports/) with notes in [`research_notes/`](research_notes/).
