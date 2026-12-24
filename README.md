@@ -229,7 +229,16 @@ python -m objectmodel.native    # parity with NumPy (~1e-16) and timing
 ```
 
 Revolute fitting over 240 frames runs about 30× faster than the (already vectorised) NumPy version, and one damped-least-squares solve (3×9
-Jacobian) takes 0.16 µs timed inside C++; the control loop itself still runs in Python. The Python package works without the C++ core; CI builds it and runs the parity tests.
+Jacobian) takes 0.16 µs timed inside C++. The Python package works without the C++ core; CI builds it and runs the parity tests.
+
+`cpp/ik_mujoco.cpp` is the whole humanoid IK step in C++: forward kinematics and Jacobians from MuJoCo's C
+API, the DLS solve, and the nullspace posture and collision-avoidance terms. It works on the same
+`mjModel`/`mjData` the Python bindings hold, so it is built against the headers and library in the
+installed `mujoco` wheel (and skipped if there is none). `objectmodel task ... --native-ik` (or
+`execute(..., native_ik=True)`) uses it. It matches the Python step to ~1e-16 rad, and whole tasks to
+six decimals. On a generic-arm fridge state, one 3-pass step takes 7 µs instead of 210 µs (posture
+only) and 22 µs instead of 383 µs with avoidance over 27 geom pairs. The rest of the loop (grasp logic,
+logging, `mj_step`) is still Python, so a whole `objectmodel task` run (including the twin reconstruction) is only 7–14% faster.
 
 ## Website and hosted API
 

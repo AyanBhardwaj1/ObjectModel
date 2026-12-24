@@ -101,7 +101,7 @@ which are currently open):
 | Team / role (as posted) | What they ask for | Where it shows up here |
 |---|---|---|
 | **Developer Experience SWE intern** | C++/Python/TS, Git, Linux, experience with AI coding agents, tools that help engineers deploy and test | One-command CLI (`objectmodel task`, `plan`, `bench`, `task-bench`), an MCP server so agents can reconstruct, plan and run humanoid tasks, a hosted REST API and playground, CI on every push, 160 tests, a dev server that mirrors production |
-| **Robotics SWE intern, real-time controls** | C++, coordinate frames, linear algebra, physics, actuators | A C++17/Eigen core (`cpp/twin_core.cpp`) for Kabsch, joint fitting and the DLS IK step. It matches NumPy to ~1e-16, fits revolute joints ~30× faster than the vectorised NumPy path (benchmarking it also exposed a full-matrix SVD that made the NumPy path 16× slower than needed; fixed), and does one damped-least-squares solve (3×9 Jacobian) in 0.16 µs, timed inside C++; the control loop itself still runs in Python with MuJoCo Jacobians. Also: quaternion and RPY conventions checked URDF-vs-MJCF to 0.00 mm, and servo tracking under constraint load |
+| **Robotics SWE intern, real-time controls** | C++, coordinate frames, linear algebra, physics, actuators | A C++17/Eigen core (`cpp/twin_core.cpp`) for Kabsch, joint fitting and the DLS IK step. It matches NumPy to ~1e-16, fits revolute joints ~30× faster than the vectorised NumPy path (benchmarking it also exposed a full-matrix SVD that made the NumPy path 16× slower than needed; fixed), and does one damped-least-squares solve (3×9 Jacobian) in 0.16 µs, timed inside C++. The whole humanoid IK step (MuJoCo FK and Jacobians, DLS, nullspace posture and collision avoidance) also runs in C++ against MuJoCo's C API (`cpp/ik_mujoco.cpp`): 7–22 µs per step instead of 210–383 µs in Python, matching it to ~1e-16 rad. Also: quaternion and RPY conventions checked URDF-vs-MJCF to 0.00 mm, and servo tracking under constraint load |
 | **Motion control and planning** | MuJoCo/Isaac/Drake, whole-body control | Upper-body IK across torso and arm on the Apollo model, stance planning against the predicted handle arc, constraint-force metrics |
 | **Simulation, core platform, sim-to-real** | MuJoCo or Isaac Lab, CI, "accurate enough for controls validation", system ID | Simulator-in-the-loop validation of every twin (compile, replay, collision sweep, stability), estimating joint parameters from motion (a system-ID cousin), noise and camera-motion sweeps, a reproducible benchmark harness, and a robot–object clearance check that caught Apollo's idle arm swinging into the object (`docs/clearance.md`) |
 | **Autonomy intern** | Python/C++, ROS 2, validate in sim then on hardware | An end-to-end perceive → model → plan → act → verify loop in sim. `objectmodel plan --ros2` exports each task as ROS 2 messages (`PoseStamped` stance, `nav_msgs/Path` handle path, a `JointTrajectory` rehearsed against the twin), and `scripts/ros2_publish.py` publishes one with rclpy. Not yet run against a live ROS 2 graph. |
@@ -143,8 +143,10 @@ MUJOCO_GL=egl objectmodel task fridge --robot apollo --video fridge.mp4
   those 3 tasks were infeasible. A collision-avoidance term in the IK nullspace now keeps the arm's links
   5 cm clear (Jᵀ of a push on each link's nearest point), and the generic arm opens all 10 with contacts
   on, touching nothing. The grasp is still a constraint, not fingers.
-- **The control loop runs in Python.** The C++ core has the DLS solve, but FK and Jacobians still come from MuJoCo. Next: move the
-  1 kHz loop into C++. Plans already export as ROS 2 messages (`objectmodel plan --ros2`); a node that
+- **Most of the control loop runs in Python.** The IK step now runs in C++ against MuJoCo's C API
+  (`--native-ik`, ~20× faster per step, same results), but the grasp logic, logging and the `mj_step`
+  calls are still driven from Python, so a whole task is only 7–14% faster. Next: move the whole loop
+  into C++ and run it at 1 kHz. Plans already export as ROS 2 messages (`objectmodel plan --ros2`); a node that
   serves them on request is the next step there.
 - **Captures are synthetic**, with exact ground truth. Next: real RGB-D captures of real cabinets,
   scored against measured hinges.

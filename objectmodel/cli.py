@@ -108,7 +108,7 @@ def cmd_task(args) -> int:
         return 2
     cases = run_task(args.object, seed=args.seed, noise_mm=args.noise, perturb_deg=args.perturb,
                      joints=args.joint or None, robot=args.robot, render=bool(args.video), log=bool(args.demo),
-                     contacts=args.contacts, avoid=not args.no_avoid)
+                     contacts=args.contacts, avoid=not args.no_avoid, native_ik=args.native_ik)
     if not cases:
         print("no openable first-level joints found", file=sys.stderr)
         return 1
@@ -270,6 +270,7 @@ def build_parser() -> argparse.ArgumentParser:
     t.add_argument("--demo", help="write the run as a demonstration .npz (joint refs, hand path, object state, grasp force)")
     t.add_argument("--contacts", action="store_true", help="make the object solid to the robot (the holding hand still passes through)")
     t.add_argument("--no-avoid", action="store_true", help="turn off the IK term that keeps the arm clear of the object (for comparison)")
+    t.add_argument("--native-ik", action="store_true", help="run the IK step in C++ against MuJoCo (build cpp/ first; same results, faster)")
     t.set_defaults(fn=cmd_task)
 
     pl = sub.add_parser("plan", help="export the twin-based task plan (handle, approach, stance, path) as JSON")

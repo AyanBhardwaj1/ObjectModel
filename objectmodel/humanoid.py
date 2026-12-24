@@ -493,7 +493,7 @@ def execute(world_mjcf: str, world_child: str, world_joint: str, world_q: tuple[
             twin: ArticulatedModel, twin_joint: Joint, robot=None, lift: float = 0.0,
             render: bool = False, fps: int = 30, size=(960, 540), log: bool = False,
             handle_shift: np.ndarray | None = None, ready_start: bool = True, contacts: bool = False,
-            avoid: bool = True) -> TaskResult:
+            avoid: bool = True, native_ik: bool = False) -> TaskResult:
     """Plan with the twin, act in the world.
 
     world_q is (closed, open) for the world's own joint, which may use the opposite sign convention
@@ -506,6 +506,8 @@ def execute(world_mjcf: str, world_child: str, world_joint: str, world_q: tuple[
     the grasp is a constraint, not finger contact, and the palm model is wider than a real grip on a handle.
     avoid=True (default) keeps the working arm's links robot.avoid_margin clear of the object in the IK nullspace
     (off for robots whose margin is 0); avoid=False is the IK before that term, kept for comparison.
+    native_ik=True runs the same IK step in C++ against MuJoCo's C API (cpp/ik_mujoco.cpp, built separately;
+    it matches the Python step to ~1e-16 rad and is ~20x faster).
     """
     import re
 
@@ -585,6 +587,14 @@ def execute(world_mjcf: str, world_child: str, world_joint: str, world_q: tuple[
         b = m.body_parentid[b]
     margin = getattr(robot, "avoid_margin", AVOID_MARGIN)
     avoid_pairs = [(gr, go) for gr, go in pairs if m.geom_bodyid[gr] in chain] if avoid and margin > 0 else None
+    if native_ik:
+        from .native import IKStep
+
+        native_step = IKStep(m, arm, arm_q, arm_v, site, avoid_pairs, margin, AVOID_GAIN)
+        ik_step = lambda q, goal: native_step(ik, d, q, goal, default)
+    else:
+        ik_step = lambda q, goal: _ik_step(mujoco, m, ik, d, q, arm, arm_q, arm_v, site, goal, default,
+                                           avoid=avoid_pairs, margin=margin)
     robot_geoms, object_geoms = _set_contacts(mujoco, m, root, site, child, robot, contacts)
     contact_peak, contact_body, f6 = 0.0, -1, np.zeros(6)
     clearance, clear_body, clr_now = float("inf"), -1, CLEARANCE_MAX
@@ -596,7 +606,7 @@ def execute(world_mjcf: str, world_child: str, world_joint: str, world_q: tuple[
         # standing this close, the default pose has the forearm inside the cabinet before the task begins
         ready = pre + aff.normal * READY_BACK
         for _ in range(READY_IK_ITERS):
-            q_ref = _ik_step(mujoco, m, ik, d, q_ref, arm, arm_q, arm_v, site, ready, default, avoid=avoid_pairs, margin=margin)
+            q_ref = ik_step(q_ref, ready)
         d.qpos[arm_q] = q_ref
         d.ctrl[arm_acts] = q_ref
         mujoco.mj_forward(m, d)
@@ -655,7 +665,7 @@ def execute(world_mjcf: str, world_child: str, world_joint: str, world_q: tuple[
                 i_corr = np.clip(i_corr + robot.reach_ki * (target - d.site_xpos[site]), -REACH_I_MAX, REACH_I_MAX)
             else:
                 i_corr *= 0.98
-            q_ref = _ik_step(mujoco, m, ik, d, q_ref, arm, arm_q, arm_v, site, target + i_corr, default, avoid=avoid_pairs, margin=margin)
+            q_ref = ik_step(q_ref, target + i_corr)
             err = target - d.site_xpos[site]
             d.ctrl[arm_acts] = q_ref
             if rec is not None:
